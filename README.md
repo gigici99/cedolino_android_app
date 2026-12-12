@@ -78,3 +78,26 @@ Required Notice: Copyright (c) 2026 gigici99 (https://github.com/gigici99)
 
 In `src/db/schema.ts` incrementa `DATABASE_VERSION` e aggiungi un blocco `if (v < N) { ... }`.
 Anche i backup vecchi vengono portati allo schema corrente in fase di ripristino.
+
+Regole: le migrazioni **aggiungono** (colonne nullable o con default, nuove tabelle), non rinominano né cancellano;
+le nuove tabelle vanno aggiunte anche a `TABLES` per backup e ripristino.
+
+## Test di compatibilità del database
+
+Il punto di partenza è sempre la versione su `main` (l'app installata e i suoi backup):
+
+```bash
+npm run test:db                  # base = main, contro il codice del branch corrente
+DB_BASE=<branch|tag> npm run test:db
+KEEP=1 npm run test:db           # conserva DB e backup generati per ispezionarli
+```
+
+Con il codice di `main` crea un DB realistico e ne esporta il backup; con il codice corrente verifica:
+
+1. aggiornamento dell'app sul DB del telefono (migrazione, dati intatti);
+2. import del backup di `main` (anche nel vecchio formato con intestazione WAL);
+3. round-trip export/import della versione corrente;
+4. che l'app di `main` rifiuti, senza toccare i dati, un backup di uno schema più recente.
+
+I moduli nativi Expo sono sostituiti da stub su `node:sqlite` (`tests/db-compat/stubs`): il codice dell'app gira
+invariato. Da eseguire prima di ogni merge in `main` che tocchi `src/db` o `src/lib/backup.ts`.
