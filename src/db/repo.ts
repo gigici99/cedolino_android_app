@@ -36,6 +36,16 @@ export type Contract = {
   apprentice_steps: string | null;
   /** JSON degli aumenti CCNL, vedi lib/calc parseRalIncreases */
   ral_increases: string | null;
+  /** Fondo pensione (se tfr_destination = 'fondo') */
+  pension_fund: string | null;
+  /** Data di adesione al fondo: prima di questa data il TFR resta in azienda. Vuota = dall'inizio del contratto. */
+  pension_start: string | null;
+  /** Contributo dell'aderente, % sul lordo */
+  pension_employee_pct: number | null;
+  /** Contributo del datore, % sul lordo */
+  pension_employer_pct: number | null;
+  /** Contributo del datore, € fissi al mese (in aggiunta o in alternativa alla %) */
+  pension_employer_fixed: number | null;
 };
 
 export type ContractWithCompany = Contract & { company_name: string };
@@ -58,6 +68,10 @@ export type Payslip = {
   municipal_tax: number | null;
   municipal_advance: number | null;
   tfr_quota: number | null;
+  /** Fondo pensione: contributo aderente, datore, versamenti volontari extra (importi del cedolino) */
+  fund_employee: number | null;
+  fund_employer: number | null;
+  fund_voluntary: number | null;
   worked_days: number | null;
   worked_hours: number | null;
   overtime_hours: number | null;
@@ -156,7 +170,8 @@ export async function deleteCompany(db: SQLiteDatabase, id: number) {
 
 const CONTRACT_COLS = `c.id, c.company_id, c.role, c.ccnl, c.level, c.contract_type, c.start_date, c.end_date, c.ral,
   c.monthly_payments, c.weekly_hours, c.work_days, c.vacation_days_year, c.permit_hours_year, c.patron_day,
-  c.patron_name, c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases`;
+  c.patron_name, c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases, c.pension_fund, c.pension_start,
+  c.pension_employee_pct, c.pension_employer_pct, c.pension_employer_fixed`;
 
 export function listContracts(db: SQLiteDatabase, companyId?: number) {
   if (companyId != null) {
@@ -201,13 +216,16 @@ export async function saveContract(db: SQLiteDatabase, c: Omit<Contract, 'id'> &
   const vals = [
     c.company_id, c.role, c.ccnl, c.level, c.contract_type, c.start_date, c.end_date, c.ral, c.monthly_payments,
     c.weekly_hours, c.work_days, c.vacation_days_year, c.permit_hours_year, c.patron_day, c.patron_name,
-    c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases,
+    c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases, c.pension_fund ?? null, c.pension_start ?? null,
+    c.pension_employee_pct ?? null, c.pension_employer_pct ?? null, c.pension_employer_fixed ?? null,
   ];
   if (c.id) {
     await db.runAsync(
       `UPDATE contracts SET company_id = ?, role = ?, ccnl = ?, level = ?, contract_type = ?, start_date = ?, end_date = ?,
        ral = ?, monthly_payments = ?, weekly_hours = ?, work_days = ?, vacation_days_year = ?, permit_hours_year = ?,
-       patron_day = ?, patron_name = ?, tfr_destination = ?, notes = ?, apprentice_steps = ?, ral_increases = ? WHERE id = ?`,
+       patron_day = ?, patron_name = ?, tfr_destination = ?, notes = ?, apprentice_steps = ?, ral_increases = ?,
+       pension_fund = ?, pension_start = ?, pension_employee_pct = ?, pension_employer_pct = ?, pension_employer_fixed = ?
+       WHERE id = ?`,
       [...vals, c.id]
     );
     return c.id;
@@ -215,8 +233,9 @@ export async function saveContract(db: SQLiteDatabase, c: Omit<Contract, 'id'> &
   const r = await db.runAsync(
     `INSERT INTO contracts(company_id, role, ccnl, level, contract_type, start_date, end_date, ral, monthly_payments,
      weekly_hours, work_days, vacation_days_year, permit_hours_year, patron_day, patron_name, tfr_destination, notes,
-     apprentice_steps, ral_increases)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     apprentice_steps, ral_increases, pension_fund, pension_start, pension_employee_pct, pension_employer_pct,
+     pension_employer_fixed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     vals
   );
   return r.lastInsertRowId;
@@ -322,7 +341,7 @@ const PAYSLIP_FIELDS = [
   'contract_id', 'year', 'month', 'kind', 'gross', 'net', 'social_contrib', 'irpef', 'local_taxes', 'tfr_quota',
   'worked_days', 'worked_hours', 'overtime_hours', 'vacation_accrued', 'vacation_taken', 'permit_accrued',
   'permit_taken', 'holidays_enjoyed', 'holidays_not_enjoyed', 'holidays_worked', 'notes',
-  'regional_tax', 'municipal_tax', 'municipal_advance',
+  'regional_tax', 'municipal_tax', 'municipal_advance', 'fund_employee', 'fund_employer', 'fund_voluntary',
 ] as const;
 
 export async function savePayslip(
@@ -462,6 +481,47 @@ export async function getLeaveBalance(db: SQLiteDatabase, contractId: number, ye
   return r ?? { contract_id: contractId, year, vacation_carry: 0, permit_carry: 0 };
 }
 
+/** Tutte le correzioni dei residui per i contratti indicati (righe di leave_balances). */
+export function listLeaveBalances(db: SQLiteDatabase, contractIds: number[]) {
+  if (!contractIds.length) return Promise.resolve([] as LeaveBalance[]);
+  return db.getAllAsync<LeaveBalance>(
+    `SELECT * FROM leave_balances WHERE contract_id IN (${contractIds.map(() => '?').join(',')}) ORDER BY year`,
+    contractIds
+  );
+}
+
+/** Toglie la correzione del residuo per l'anno: torna il calcolo automatico. */
+export async function clearLeaveBalances(db: SQLiteDatabase, contractIds: number[], year: number) {
+  if (!contractIds.length) return;
+  await db.runAsync(
+    `DELETE FROM leave_balances WHERE year = ? AND contract_id IN (${contractIds.map(() => '?').join(',')})`,
+    [year, ...contractIds]
+  );
+}
+
+/** Ferie/permessi di tutti i contratti indicati: presenze (solo ferie e permessi) e campi dei cedolini. */
+export async function listLeaveData(db: SQLiteDatabase, contractIds: number[]) {
+  if (!contractIds.length) return { attendance: [] as Attendance[], payslips: [] as LeavePayslip[] };
+  const ph = contractIds.map(() => '?').join(',');
+  const [attendance, payslips] = await Promise.all([
+    db.getAllAsync<Attendance>(
+      `SELECT * FROM attendance WHERE contract_id IN (${ph}) AND type IN ('ferie', 'permesso') ORDER BY date`,
+      contractIds
+    ),
+    db.getAllAsync<LeavePayslip>(
+      `SELECT contract_id, year, month, vacation_accrued, vacation_taken, permit_accrued, permit_taken
+       FROM payslips WHERE contract_id IN (${ph}) ORDER BY year, month`,
+      contractIds
+    ),
+  ]);
+  return { attendance, payslips };
+}
+
+export type LeavePayslip = Pick<
+  Payslip,
+  'contract_id' | 'year' | 'month' | 'vacation_accrued' | 'vacation_taken' | 'permit_accrued' | 'permit_taken'
+>;
+
 export async function setLeaveBalance(db: SQLiteDatabase, b: LeaveBalance) {
   await db.runAsync(
     `INSERT INTO leave_balances(contract_id, year, vacation_carry, permit_carry) VALUES (?, ?, ?, ?)
@@ -505,26 +565,60 @@ export async function deleteTfrMovement(db: SQLiteDatabase, id: number) {
   await db.runAsync('DELETE FROM tfr_movements WHERE id = ?', id);
 }
 
+/** Righe dei cedolini utili per TFR e fondo pensione, con contratto e azienda. */
+export type TfrPayslipRow = {
+  contract_id: number;
+  company_id: number;
+  company_name: string;
+  year: number;
+  month: number;
+  kind: PayslipKind;
+  gross: number;
+  tfr_quota: number | null;
+  fund_employee: number | null;
+  fund_employer: number | null;
+  fund_voluntary: number | null;
+};
+
+export function listTfrPayslipRows(db: SQLiteDatabase) {
+  return db.getAllAsync<TfrPayslipRow>(
+    `SELECT p.contract_id, c.company_id, co.name AS company_name, p.year, p.month, p.kind, p.gross, p.tfr_quota,
+       p.fund_employee, p.fund_employer, p.fund_voluntary
+     FROM payslips p JOIN contracts c ON c.id = p.contract_id JOIN companies co ON co.id = c.company_id
+     ORDER BY p.year, p.month, p.id`
+  );
+}
+
 export type TfrSummary = {
   company_id: number;
   name: string;
   destination: string | null;
+  /** Quote rimaste in azienda */
   quotas: number;
+  /** Quote versate al fondo pensione (dalla data di adesione) */
+  fund: number;
   initial: number;
   revaluations: number;
   advances: number;
   settlements: number;
-  /** Maturato totale = quote + iniziale + rivalutazioni */
+  /** Maturato totale = quote (azienda + fondo) + iniziale + rivalutazioni */
   accrued: number;
-  /** Residuo = maturato - anticipi - liquidazioni */
+  /** Ancora in azienda = quote in azienda + iniziale + rivalutazioni - anticipi - liquidazioni */
   balance: number;
 };
+
+/** Condizione SQL (alias p = payslips, c = contracts): quota TFR del cedolino versata al fondo. Stessa regola di lib/tfr tfrGoesToFund. */
+const TFR_TO_FUND = `c.tfr_destination = 'fondo' AND (c.pension_start IS NULL OR c.pension_start = ''
+  OR (p.year * 100 + p.month) >= CAST(substr(c.pension_start, 1, 4) || substr(c.pension_start, 6, 2) AS INTEGER))`;
 
 export async function getTfrSummary(db: SQLiteDatabase): Promise<TfrSummary[]> {
   const rows = await db.getAllAsync<Omit<TfrSummary, 'accrued' | 'balance'>>(
     `SELECT co.id AS company_id, co.name AS name,
        (SELECT c2.tfr_destination FROM contracts c2 WHERE c2.company_id = co.id ORDER BY c2.start_date DESC LIMIT 1) AS destination,
-       (SELECT COALESCE(SUM(p.tfr_quota),0) FROM payslips p JOIN contracts c ON c.id = p.contract_id WHERE c.company_id = co.id) AS quotas,
+       (SELECT COALESCE(SUM(p.tfr_quota),0) FROM payslips p JOIN contracts c ON c.id = p.contract_id
+         WHERE c.company_id = co.id AND NOT (${TFR_TO_FUND})) AS quotas,
+       (SELECT COALESCE(SUM(p.tfr_quota),0) FROM payslips p JOIN contracts c ON c.id = p.contract_id
+         WHERE c.company_id = co.id AND (${TFR_TO_FUND})) AS fund,
        (SELECT COALESCE(SUM(amount),0) FROM tfr_movements t WHERE t.company_id = co.id AND t.type = 'iniziale') AS initial,
        (SELECT COALESCE(SUM(amount),0) FROM tfr_movements t WHERE t.company_id = co.id AND t.type = 'rivalutazione') AS revaluations,
        (SELECT COALESCE(SUM(amount),0) FROM tfr_movements t WHERE t.company_id = co.id AND t.type = 'anticipo') AS advances,
@@ -532,8 +626,8 @@ export async function getTfrSummary(db: SQLiteDatabase): Promise<TfrSummary[]> {
      FROM companies co ORDER BY co.name COLLATE NOCASE`
   );
   return rows.map((r) => {
-    const accrued = r.quotas + r.initial + r.revaluations;
-    return { ...r, accrued, balance: accrued - r.advances - r.settlements };
+    const accrued = r.quotas + r.fund + r.initial + r.revaluations;
+    return { ...r, accrued, balance: r.quotas + r.initial + r.revaluations - r.advances - r.settlements };
   });
 }
 

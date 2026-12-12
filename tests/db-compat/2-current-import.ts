@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { wrap } from 'expo-sqlite';
 import { DATABASE_VERSION, migrateDbIfNeeded, TABLES } from '@/db/schema';
-import { getTotals, savePayslip } from '@/db/repo';
+import { getTfrSummary, getTotals, listContracts, listLeaveBalances, listLeaveData, savePayslip } from '@/db/repo';
+import { leaveHistory } from '@/lib/leave';
 import { exportBackup, pickAndRestoreBackup } from '@/lib/backup';
 
 const dir = process.env.COMPAT_DIR!;
@@ -72,6 +73,16 @@ async function freshCurrent(name: string) {
       ok(p.local_taxes === 48.3 && p.regional_tax === null, `${n}. addizionali della base conservate come importo unico`);
     }
     ok((d.prepare('PRAGMA foreign_key_check').all() as any[]).length === 0, `${n}. integrità chiavi esterne`);
+    // Residui inseriti a mano nella base: restano e valgono come correzione del calcolo a catena
+    const w = wrap(d);
+    const cs = await listContracts(w, 2);
+    const ids = cs.map((c) => c.id);
+    const ld = await listLeaveData(w, ids);
+    const ov = await listLeaveBalances(w, ids);
+    const y26 = leaveHistory(cs, ld.attendance, ld.payslips, ov, 2026).find((h) => h.year === 2026);
+    ok(y26?.vacation.carry === 5.5 && y26.vacation.carryManual && y26.permits.carry === 12, `${n}. residui della base conservati come correzione (5,5 gg / 12 h)`);
+    const tfr = (await getTfrSummary(w)).find((t) => t.company_id === 2);
+    ok(tfr?.fund === 0 && Math.abs((tfr?.quotas ?? 0) - 11 * 193.73) < 0.01, `${n}. TFR base tutto in azienda (nessun fondo)`);
     d.close();
   }
 
@@ -87,6 +98,12 @@ async function freshCurrent(name: string) {
     } as any,
     [{ description: 'Fondo pensione', kind: 'trattenuta', quantity: null, amount: 50 }]
   );
+  // Funzioni della v4: fondo pensione dal 1/6/2026 su contratto 2, importi reali nel cedolino di dicembre
+  src.exec(`UPDATE contracts SET tfr_destination = 'fondo', pension_fund = 'Fon.Te.', pension_start = '2026-06-01',
+    pension_employee_pct = 1, pension_employer_pct = 2, pension_employer_fixed = 10 WHERE id = 2`);
+  src.exec(`UPDATE payslips SET fund_employee = 26.15, fund_employer = 62.3, fund_voluntary = 500 WHERE contract_id = 2 AND month = 12`);
+  const tfrSrc = (await getTfrSummary(wrap(src))).find((t) => t.company_id === 2)!;
+  ok(Math.abs(tfrSrc.fund - 7 * 193.73) < 0.01 && Math.abs(tfrSrc.quotas - 5 * 193.73) < 0.01, '4. TFR al fondo da giugno, prima in azienda');
   await exportBackup(wrap(src));
   fs.copyFileSync((globalThis as any).__lastShared as string, `${dir}/backup-current.db`);
   const dst = await freshCurrent('roundtrip-dst');
@@ -96,6 +113,9 @@ async function freshCurrent(name: string) {
   ok(same(dump(dst), dump(src)), '4. round-trip: tutte le tabelle e colonne identiche');
   const t4 = await getTotals(wrap(dst), {});
   ok(t4.count === refPayslips.n + 1 && t4.regional === 30.25 && t4.advance === 10, '4. addizionali separate presenti dopo import');
+  const c2 = (await listContracts(wrap(dst), 2))[0];
+  const p12 = dst.prepare('SELECT fund_employee, fund_employer, fund_voluntary FROM payslips WHERE contract_id = 2 AND month = 12').get() as any;
+  ok(c2.pension_fund === 'Fon.Te.' && c2.pension_start === '2026-06-01' && p12.fund_voluntary === 500, '4. dati fondo pensione presenti dopo import');
   fs.writeFileSync(`${dir}/current-version.txt`, String(DATABASE_VERSION));
 
   console.log(fails ? `\n${fails} TEST FALLITI` : '');

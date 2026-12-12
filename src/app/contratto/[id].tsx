@@ -33,6 +33,7 @@ import {
 } from '@/lib/calc';
 import { fromDisplay, toDisplay, todayYmd } from '@/lib/dates';
 import { eur, parseNum, toInput, WEEKDAYS_SHORT } from '@/lib/format';
+import { pensionDeductionLimit } from '@/lib/tfr';
 import { colors } from '@/theme';
 
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
@@ -93,6 +94,11 @@ export default function ContrattoEdit() {
   const [patronDay, setPatronDay] = useState('');
   const [patronName, setPatronName] = useState('');
   const [tfrDest, setTfrDest] = useState<TfrDestination>('azienda');
+  const [fundName, setFundName] = useState('');
+  const [fundStart, setFundStart] = useState('');
+  const [fundEmpPct, setFundEmpPct] = useState('');
+  const [fundErPct, setFundErPct] = useState('');
+  const [fundErFixed, setFundErFixed] = useState('');
   const [notes, setNotes] = useState('');
   const [origLeave, setOrigLeave] = useState({ vacation: DEFAULT_VACATION, permits: DEFAULT_PERMITS });
   const [steps, setSteps] = useState<StepDraft[]>([]);
@@ -124,6 +130,11 @@ export default function ContrattoEdit() {
       }
       setPatronName(c.patron_name ?? '');
       setTfrDest(c.tfr_destination);
+      setFundName(c.pension_fund ?? '');
+      setFundStart(toDisplay(c.pension_start));
+      setFundEmpPct(toInput(c.pension_employee_pct));
+      setFundErPct(toInput(c.pension_employer_pct));
+      setFundErFixed(toInput(c.pension_employer_fixed));
       setNotes(c.notes ?? '');
       setSteps(parseApprenticeSteps(c.apprentice_steps).map((s) => ({ months: String(s.months), percent: toInput(s.percent) })));
       setIncs(
@@ -156,6 +167,15 @@ export default function ContrattoEdit() {
       }
       apprenticeSteps = parsed.length ? JSON.stringify(parsed) : null;
     }
+    const isFund = tfrDest === 'fondo';
+    const pensionStart = isFund && fundStart.trim() ? fromDisplay(fundStart) : null;
+    if (isFund && fundStart.trim() && !pensionStart) {
+      return Alert.alert('Data adesione fondo', 'Usa il formato GG/MM/AAAA o lascia vuoto (= dall’inizio del contratto).');
+    }
+    const pctOk = (v: string) => !v.trim() || ((parseNum(v) ?? -1) >= 0 && (parseNum(v) ?? 101) <= 100);
+    if (isFund && (!pctOk(fundEmpPct) || !pctOk(fundErPct))) {
+      return Alert.alert('Fondo pensione', 'Le percentuali devono essere tra 0 e 100.');
+    }
     const parsedIncs = parseIncDrafts(incs);
     if (parsedIncs === 'invalid') {
       return Alert.alert('Aumenti CCNL', 'Ogni aumento deve avere una data (GG/MM/AAAA) e un importo mensile.');
@@ -183,6 +203,12 @@ export default function ContrattoEdit() {
       notes: notes.trim() || null,
       apprentice_steps: apprenticeSteps,
       ral_increases: parsedIncs.length ? JSON.stringify(parsedIncs) : null,
+      // Dati del fondo conservati solo se il TFR va al fondo
+      pension_fund: isFund ? fundName.trim() || null : null,
+      pension_start: pensionStart,
+      pension_employee_pct: isFund ? parseNum(fundEmpPct) : null,
+      pension_employer_pct: isFund ? parseNum(fundErPct) : null,
+      pension_employer_fixed: isFund ? parseNum(fundErFixed) : null,
     });
     if (isNew) {
       router.back();
@@ -330,6 +356,35 @@ export default function ContrattoEdit() {
           ]}
         />
       </Card>
+
+      {tfrDest === 'fondo' && (
+        <Card title="Fondo pensione">
+          <Field label="Nome del fondo" value={fundName} onChangeText={setFundName} placeholder="Es. Cometa, Fon.Te., Arco…" />
+          <DateField
+            label="Data di adesione"
+            value={fundStart}
+            onChangeText={setFundStart}
+            hint="Da questa data il TFR va al fondo; prima resta in azienda. Vuota = dall’inizio del contratto."
+          />
+          <FieldRow>
+            <NumField label="Contributo tuo" value={fundEmpPct} onChangeText={setFundEmpPct} suffix="%" placeholder="es. 1" />
+            <NumField label="Contributo datore" value={fundErPct} onChangeText={setFundErPct} suffix="%" placeholder="es. 2" />
+          </FieldRow>
+          <NumField
+            label="Contributo datore fisso (facoltativo)"
+            value={fundErFixed}
+            onChangeText={setFundErFixed}
+            suffix="€/mese"
+            hint="Se il datore versa una cifra fissa al mese (in aggiunta o al posto della %)."
+          />
+          <Text style={{ color: colors.muted, fontSize: 12 }}>
+            Percentuali sul lordo del cedolino: servono a stimare i mesi senza importi. Nei cedolini puoi inserire gli
+            importi reali, che hanno la precedenza. Di solito il contributo del datore spetta solo se versi almeno il minimo
+            a tuo carico previsto dal CCNL. Il contributo tuo e quello del datore sono deducibili fino a{' '}
+            {eur(pensionDeductionLimit(new Date().getFullYear()), 2)} l’anno; il TFR versato al fondo non rientra nel limite.
+          </Text>
+        </Card>
+      )}
 
       <Card
         title="Aumenti CCNL"

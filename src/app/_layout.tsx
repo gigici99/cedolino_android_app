@@ -45,6 +45,7 @@ export default function RootLayout() {
         <Stack.Screen name="cedolino/[id]" options={{ title: 'Cedolino', presentation: 'modal' }} />
         <Stack.Screen name="azienda/[id]" options={{ title: 'Azienda' }} />
         <Stack.Screen name="contratto/[id]" options={{ title: 'Contratto' }} />
+        <Stack.Screen name="tfr/index" options={{ title: 'TFR e fondo pensione' }} />
         <Stack.Screen name="tfr/[id]" options={{ title: 'Movimento TFR', presentation: 'modal' }} />
       </Stack>
     </SQLiteProvider>

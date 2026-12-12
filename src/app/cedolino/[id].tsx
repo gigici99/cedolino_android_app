@@ -43,12 +43,14 @@ type NumKey =
   | 'gross' | 'net' | 'social_contrib' | 'irpef' | 'local_taxes' | 'tfr_quota' | 'worked_days' | 'worked_hours'
   | 'overtime_hours' | 'vacation_accrued' | 'vacation_taken' | 'permit_accrued' | 'permit_taken'
   | 'holidays_enjoyed' | 'holidays_not_enjoyed' | 'holidays_worked'
-  | 'regional_tax' | 'municipal_tax' | 'municipal_advance';
+  | 'regional_tax' | 'municipal_tax' | 'municipal_advance'
+  | 'fund_employee' | 'fund_employer' | 'fund_voluntary';
 
 const NUM_KEYS: NumKey[] = [
   'gross', 'net', 'social_contrib', 'irpef', 'local_taxes', 'tfr_quota', 'worked_days', 'worked_hours',
   'overtime_hours', 'vacation_accrued', 'vacation_taken', 'permit_accrued', 'permit_taken', 'holidays_enjoyed',
   'holidays_not_enjoyed', 'holidays_worked', 'regional_tax', 'municipal_tax', 'municipal_advance',
+  'fund_employee', 'fund_employer', 'fund_voluntary',
 ];
 
 /** Addizionali separate: la loro somma va in local_taxes (usato dai riepiloghi). */
@@ -168,7 +170,7 @@ export default function CedolinoEdit() {
       Alert.alert('Nessun cedolino precedente', 'Non ci sono cedolini prima di questo mese per il contratto.');
       return;
     }
-    const keys = ['social_contrib', 'irpef', ...LOCAL_KEYS] as const;
+    const keys = ['social_contrib', 'irpef', ...LOCAL_KEYS, 'fund_employee', 'fund_employer'] as const;
     if (LOCAL_KEYS.every((k) => prev[k] == null) && prev.local_taxes != null) {
       Alert.alert(
         'Addizionali non suddivise',
@@ -259,6 +261,7 @@ export default function CedolinoEdit() {
     );
   }
 
+  const g = parseNum(vals.gross);
   const num = (k: NumKey) => parseNum(vals[k]) ?? 0;
   const localSplit = LOCAL_KEYS.some((k) => parseNum(vals[k]) != null);
   const localTotal = localSplit ? LOCAL_KEYS.reduce((a, k) => a + num(k), 0) : legacyLocal ? num('local_taxes') : 0;
@@ -267,7 +270,12 @@ export default function CedolinoEdit() {
     items.filter((i) => i.kind === k).reduce((a, i) => a + (parseNum(i.amount) ?? 0), 0);
   const otherDeductions = itemsSum('trattenuta');
   const otherEarnings = itemsSum('competenza');
-  const g = parseNum(vals.gross);
+  // Fondo pensione: stime dal lordo con le % del contratto (suggerimento nei campi vuoti)
+  const fundShown =
+    contract?.tfr_destination === 'fondo' ||
+    (['fund_employee', 'fund_employer', 'fund_voluntary'] as const).some((k) => vals[k].trim() !== '');
+  const fundEst = (pct: number | null | undefined, fixed = 0) =>
+    g != null && g > 0 && (pct || fixed) ? `stima: ${toInput(Math.round((g * (pct ?? 0)) / 100 * 100) / 100 + fixed)}` : undefined;
 
   return (
     <Screen>
@@ -377,6 +385,34 @@ export default function CedolinoEdit() {
           </>
         )}
       </Card>
+
+      {fundShown && (
+        <Card title={`Fondo pensione${contract?.pension_fund ? ' · ' + contract.pension_fund : ''}`}>
+          <FieldRow>
+            <NumField
+              label="Contributo tuo"
+              value={vals.fund_employee}
+              onChangeText={set('fund_employee')}
+              suffix="€"
+              placeholder={fundEst(contract?.pension_employee_pct)}
+            />
+            <NumField
+              label="Contributo datore"
+              value={vals.fund_employer}
+              onChangeText={set('fund_employer')}
+              suffix="€"
+              placeholder={fundEst(contract?.pension_employer_pct, kind === 'mensile' ? contract?.pension_employer_fixed ?? 0 : 0)}
+            />
+          </FieldRow>
+          <NumField
+            label="Versamento volontario extra"
+            value={vals.fund_voluntary}
+            onChangeText={set('fund_voluntary')}
+            suffix="€"
+            hint="Importi del cedolino: contano nel limite deducibile. Il TFR versato al fondo è la “Quota TFR” sopra e non conta. Se lasci vuoto vale la stima dalle % del contratto."
+          />
+        </Card>
+      )}
 
       <Card
         title="Presenze, ferie e festività"

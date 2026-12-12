@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'cedolino.db';
-export const DATABASE_VERSION = 3;
+export const DATABASE_VERSION = 4;
 
 /** Tabelle in ordine "genitori prima dei figli" (usato da backup/ripristino). */
 export const TABLES = [
@@ -154,7 +154,21 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase, opts: { wal?: boolea
     await db.execAsync(`ALTER TABLE payslips ADD COLUMN municipal_advance REAL;`);
     v = 3;
   }
-  // if (v < 4) { await db.execAsync(`ALTER TABLE ...`); v = 4; }
+  if (v < 4) {
+    // Fondo pensione nel contratto: data di adesione (prima di quella data il TFR resta in azienda),
+    // contributo dell'aderente in % e del datore in % e/o € fissi al mese (stime per i mesi senza cedolino).
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN pension_fund TEXT;`);
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN pension_start TEXT;`);
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN pension_employee_pct REAL;`);
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN pension_employer_pct REAL;`);
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN pension_employer_fixed REAL;`);
+    // Importi reali del cedolino verso il fondo (contano nel limite deducibile; il TFR no).
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN fund_employee REAL;`);
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN fund_employer REAL;`);
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN fund_voluntary REAL;`);
+    v = 4;
+  }
+  // if (v < 5) { await db.execAsync(`ALTER TABLE ...`); v = 5; }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
 }

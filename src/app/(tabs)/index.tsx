@@ -6,18 +6,17 @@ import { Button, Card, Empty, Grid, ListItem, Row, Screen, SectionTitle, Stat } 
 import {
   getActiveContract,
   getLastPayslip,
-  getLeaveBalance,
   getNextHoliday,
   getTfrSummary,
   getTotals,
-  listAttendance,
-  listContractPayslips,
   type ContractWithCompany,
   type Holiday,
   type PayslipRow,
   type Totals,
 } from '@/db/repo';
-import { effectiveRal, fullRalAt, leaveStatus, ralPercentAt, type LeaveStatus } from '@/lib/calc';
+import { effectiveRal, fullRalAt, ralPercentAt } from '@/lib/calc';
+import type { LeaveYear } from '@/lib/leave';
+import { loadLeaveHistory } from '@/lib/leaveData';
 import { currentYearMonth, toDisplay, todayYmd, ym } from '@/lib/dates';
 import { eur, fmtQty, MONTHS } from '@/lib/format';
 import { colors } from '@/theme';
@@ -27,7 +26,7 @@ type Data = {
   ytd: Totals;
   career: Totals;
   last: PayslipRow | null;
-  leave: LeaveStatus | null;
+  leave: LeaveYear | null;
   tfrCompany: number;
   tfrTotal: number;
   next: Holiday | null;
@@ -50,12 +49,11 @@ export default function Home() {
           getNextHoliday(db),
           getTfrSummary(db),
         ]);
-        let leave: LeaveStatus | null = null;
+        let leave: LeaveYear | null = null;
         if (contract) {
-          const bal = await getLeaveBalance(db, contract.id, year);
-          const att = await listAttendance(db, contract.id, `${year}-01-01`, `${year}-12-31`);
-          const ps = await listContractPayslips(db, contract.id, year);
-          leave = leaveStatus(contract, year, { vacation: bal.vacation_carry, permits: bal.permit_carry }, att, ps);
+          // Saldo dell'anno con residuo calcolato a catena (stessa azienda), come in Presenze
+          const { history } = await loadLeaveHistory(db, contract, year);
+          leave = history.find((h) => h.year === year) ?? null;
         }
         if (!alive) return;
         setData({

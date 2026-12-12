@@ -9,6 +9,7 @@ import {
   Card,
   Chip,
   ChipGroup,
+  Divider,
   Empty,
   Field,
   NumField,
@@ -21,10 +22,8 @@ import {
 } from '@/components/ui';
 import {
   clearAttendance,
-  getLeaveBalance,
+  clearLeaveBalances,
   listAttendance,
-  listContractPayslips,
-  type Payslip,
   listContracts,
   listHolidaysBetween,
   setAttendance,
@@ -35,7 +34,9 @@ import {
   type Holiday,
   type LeaveBalance,
 } from '@/db/repo';
-import { buildMonth, dailyHours, leaveStatus, summarizeMonth, type DayInfo } from '@/lib/calc';
+import { buildMonth, dailyHours, summarizeMonth, type DayInfo } from '@/lib/calc';
+import type { LeaveYear } from '@/lib/leave';
+import { loadLeaveHistory } from '@/lib/leaveData';
 import { currentYearMonth, daysInMonth, toDisplay, todayYmd, ymd } from '@/lib/dates';
 import { fmtQty, MONTHS, parseNum, toInput } from '@/lib/format';
 import { ensureHolidays } from '@/lib/holidays';
@@ -65,9 +66,8 @@ export default function Presenze() {
   const [contractId, setContractId] = useState<number | null>(null);
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [att, setAtt] = useState<Attendance[]>([]);
-  const [yearAtt, setYearAtt] = useState<Attendance[]>([]);
-  const [yearPayslips, setYearPayslips] = useState<Payslip[]>([]);
-  const [balance, setBalance] = useState<LeaveBalance | null>(null);
+  const [history, setHistory] = useState<LeaveYear[]>([]);
+  const [companyContractIds, setCompanyContractIds] = useState<number[]>([]);
   const [selected, setSelected] = useState<DayInfo | null>(null);
   const [editCarry, setEditCarry] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -93,17 +93,12 @@ export default function Presenze() {
       } catch {}
     }
     setHolidays(hol);
-    if (cid) {
-      const [a, ya, b, ps] = await Promise.all([
-        listAttendance(db, cid, first, last),
-        listAttendance(db, cid, `${year}-01-01`, `${year}-12-31`),
-        getLeaveBalance(db, cid, year),
-        listContractPayslips(db, cid, year),
-      ]);
+    const cur = list.find((c) => c.id === cid);
+    if (cur) {
+      const [a, lh] = await Promise.all([listAttendance(db, cur.id, first, last), loadLeaveHistory(db, cur, year)]);
       setAtt(a);
-      setYearAtt(ya);
-      setBalance(b);
-      setYearPayslips(ps);
+      setHistory(lh.history);
+      setCompanyContractIds(lh.contractIds);
     }
     setLoaded(true);
   }, [db, year, month, contractId]);
@@ -119,13 +114,7 @@ export default function Presenze() {
     [contract, year, month, holidays, att]
   );
   const summary = useMemo(() => (contract ? summarizeMonth(contract, days) : null), [contract, days]);
-  const leave = useMemo(
-    () =>
-      contract && balance
-        ? leaveStatus(contract, year, { vacation: balance.vacation_carry, permits: balance.permit_carry }, yearAtt, yearPayslips)
-        : null,
-    [contract, balance, year, yearAtt, yearPayslips]
-  );
+  const leave = useMemo(() => history.find((h) => h.year === year) ?? null, [history, year]);
 
   function shiftMonth(delta: number) {
     let m = month + delta;
@@ -295,6 +284,7 @@ export default function Presenze() {
             unit="gg"
             hoursPerUnit={leave.dailyHours}
             color={colors.orange}
+            carryManual={leave.vacation.carryManual ? leave.vacation.carryAuto : null}
             carry={leave.vacation.carry}
             accrued={leave.vacation.accrued}
             yearEnd={leave.vacation.accruedYearEnd}
@@ -306,6 +296,7 @@ export default function Presenze() {
             title="Permessi"
             unit="h"
             color={colors.purple}
+            carryManual={leave.permits.carryManual ? leave.permits.carryAuto : null}
             carry={leave.permits.carry}
             accrued={leave.permits.accrued}
             yearEnd={leave.permits.accruedYearEnd}
@@ -316,8 +307,34 @@ export default function Presenze() {
             Per ogni mese valgono i dati del cedolino (ferie/permessi maturati e goduti); nei mesi senza cedolino si usano
             il calendario presenze e la maturazione da contratto ({fmtQty(contract.vacation_days_year)} gg ferie,{' '}
             {fmtQty(contract.permit_hours_year)} h permessi/anno).
-            {leave.payslipMonths > 0 ? ` Mesi presi dai cedolini: ${leave.payslipMonths}.` : ''} Usa “Residui” per
-            inserire quanto avanzato dall’anno precedente.
+            {leave.payslipMonths > 0 ? ` Mesi presi dai cedolini: ${leave.payslipMonths}.` : ''} Il residuo dell’anno
+            precedente è calcolato in automatico (saldo di fine anno precedente, stessa azienda): con “Residui” puoi
+            correggerlo se la busta riporta un valore diverso.
+          </Text>
+        </Card>
+      )}
+
+      {history.length > 1 && (
+        <Card title="Storico per anno">
+          {[...history].reverse().map((h, i) => (
+            <Pressable key={h.year} onPress={() => setYear(h.year)}>
+              {i > 0 && <Divider />}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <Text style={{ fontWeight: '800', fontSize: 16, color: h.year === year ? colors.primary : colors.text }}>
+                  {h.year}
+                  {h.when === 'corrente' ? ' · in corso' : h.when === 'futuro' ? ' · futuro' : ''}
+                </Text>
+                <Text style={{ color: colors.muted, fontSize: 12 }}>
+                  {h.vacation.carryManual || h.permits.carryManual ? 'residuo corretto' : ''}
+                </Text>
+              </View>
+              <HistoryLine label="Ferie" unit="gg" b={h.vacation} color={colors.orange} current={h.when !== 'passato'} />
+              <HistoryLine label="Permessi" unit="h" b={h.permits} color={colors.purple} current={h.when !== 'passato'} />
+            </Pressable>
+          ))}
+          <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>
+            Residuo + maturate − godute = saldo di fine anno, che diventa il residuo dell’anno dopo (* = residuo corretto a
+            mano). Tocca un anno per vederne il dettaglio.
           </Text>
         </Card>
       )}
@@ -335,14 +352,21 @@ export default function Presenze() {
         }}
       />
 
-      {balance && (
+      {leave && (
         <CarryModal
           visible={editCarry}
           year={year}
-          balance={balance}
+          contractId={contract.id}
+          leave={leave}
           onClose={() => setEditCarry(false)}
           onSave={async (b) => {
+            await clearLeaveBalances(db, companyContractIds, year);
             await setLeaveBalance(db, b);
+            setEditCarry(false);
+            load();
+          }}
+          onReset={async () => {
+            await clearLeaveBalances(db, companyContractIds, year);
             setEditCarry(false);
             load();
           }}
@@ -358,6 +382,8 @@ function LeaveBlock(p: {
   /** Se valorizzato (ferie in giorni), mostra anche l'equivalente in ore */
   hoursPerUnit?: number;
   color: string;
+  /** Se il residuo è corretto a mano: valore del calcolo automatico */
+  carryManual?: number | null;
   carry: number;
   accrued: number;
   yearEnd: number;
@@ -378,7 +404,11 @@ function LeaveBlock(p: {
       <View style={{ flexDirection: 'row', marginVertical: 8 }}>
         <Bar value={p.taken} max={total} color={p.color} />
       </View>
-      <Row label="Residuo anno precedente" value={fmt(p.carry)} />
+      <Row
+        label="Residuo anno precedente"
+        value={fmt(p.carry)}
+        hint={p.carryManual != null ? `corretto a mano (calcolato: ${fmt(p.carryManual)})` : 'calcolato in automatico'}
+      />
       <Row label="Maturate ad oggi" value={fmt(p.accrued)} hint={`A fine anno: ${fmt(p.yearEnd)}`} />
       <Row label="Utilizzate" value={fmt(p.taken)} bold />
       <Row label="Rimanenti" value={fmt(p.available)} bold color={p.available < 0 ? colors.red : p.color} />
@@ -474,45 +504,72 @@ function DayModal({
   );
 }
 
+function HistoryLine(p: { label: string; unit: string; color: string; current: boolean; b: LeaveYear['vacation'] }) {
+  const q = (n: number) => fmtQty(n);
+  return (
+    <View style={{ marginTop: 4 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: colors.text, fontWeight: '600' }}>{p.label}</Text>
+        <Text style={{ fontWeight: '700', color: p.b.yearEnd < 0 ? colors.red : p.color }}>
+          {p.current
+            ? `${q(p.b.available)} ${p.unit} ora · ${q(p.b.yearEnd)} a fine anno`
+            : `${q(p.b.yearEnd)} ${p.unit} a fine anno`}
+        </Text>
+      </View>
+      <Text style={{ color: colors.muted, fontSize: 12 }}>
+        residuo {q(p.b.carry)}
+        {p.b.carryManual ? '*' : ''} + maturate {q(p.current ? p.b.accrued : p.b.accruedYearEnd)} − godute {q(p.b.taken)}
+      </Text>
+    </View>
+  );
+}
+
 function CarryModal({
   visible,
   year,
-  balance,
+  contractId,
+  leave,
   onClose,
   onSave,
+  onReset,
 }: {
   visible: boolean;
   year: number;
-  balance: LeaveBalance;
+  contractId: number;
+  leave: LeaveYear;
   onClose: () => void;
   onSave: (b: LeaveBalance) => void;
+  onReset: () => void;
 }) {
-  const [v, setV] = useState(toInput(balance.vacation_carry));
-  const [p, setP] = useState(toInput(balance.permit_carry));
+  const [v, setV] = useState(toInput(leave.vacation.carry));
+  const [p, setP] = useState(toInput(leave.permits.carry));
   const [key, setKey] = useState('');
-  const k = `${balance.contract_id}-${year}-${visible}`;
+  const k = `${contractId}-${year}-${visible}`;
   if (k !== key) {
     setKey(k);
-    setV(toInput(balance.vacation_carry));
-    setP(toInput(balance.permit_carry));
+    setV(toInput(leave.vacation.carry));
+    setP(toInput(leave.permits.carry));
   }
+  const manual = leave.vacation.carryManual || leave.permits.carryManual;
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={s.backdrop} onPress={onClose} />
       <View style={s.sheet}>
         <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, marginBottom: 4 }}>Residui al 1/1/{year}</Text>
         <Text style={{ color: colors.muted, marginBottom: 16 }}>
-          Trovi i residui dell’anno precedente sul cedolino di dicembre (o gennaio).
+          Calcolati dal saldo di fine {year - 1}: ferie {fmtQty(leave.vacation.carryAuto)} gg, permessi{' '}
+          {fmtQty(leave.permits.carryAuto)} h. Correggili se il cedolino di dicembre (o gennaio) riporta valori diversi.
         </Text>
         <NumField label="Ferie residue" value={v} onChangeText={setV} suffix="gg" />
         <NumField label="Permessi residui" value={p} onChangeText={setP} suffix="h" />
         <Button
-          title="Salva"
+          title="Salva correzione"
           icon="checkmark"
           onPress={() =>
-            onSave({ ...balance, year, vacation_carry: parseNum(v) ?? 0, permit_carry: parseNum(p) ?? 0 })
+            onSave({ contract_id: contractId, year, vacation_carry: parseNum(v) ?? 0, permit_carry: parseNum(p) ?? 0 })
           }
         />
+        {manual && <Button title="Usa il calcolo automatico" variant="ghost" icon="refresh" onPress={onReset} />}
       </View>
     </Modal>
   );

@@ -35,7 +35,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "build:apk": "powershell -ExecutionPolicy Bypass -File scripts/build-apk.ps1",
-    "test:db": "node scripts/test-db.mjs"
+    "test:db": "node scripts/test-db.mjs",
+    "test:calc": "tsx --tsconfig tsconfig.json tests/calc/tfr-leave.test.ts",
+    "test": "npm run test:calc && npm run test:db"
   },
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0"

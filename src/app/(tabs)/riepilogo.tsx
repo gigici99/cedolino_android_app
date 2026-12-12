@@ -254,14 +254,22 @@ export default function Riepilogo() {
               {t.name}
               {t.destination === 'fondo' ? '  · fondo pensione' : ''}
             </Text>
-            <Row label="Quote mensili" value={eur(t.quotas)} />
+            <Row label="Quote in azienda" value={eur(t.quotas)} />
+            {t.fund !== 0 && <Row label="Quote al fondo pensione" value={eur(t.fund)} />}
             {t.initial !== 0 && <Row label="Saldo iniziale" value={eur(t.initial)} />}
             {t.revaluations !== 0 && <Row label="Rivalutazioni" value={eur(t.revaluations)} />}
             {t.advances !== 0 && <Row label="Anticipi" value={`− ${eur(t.advances)}`} />}
             {t.settlements !== 0 && <Row label="Liquidato" value={`− ${eur(t.settlements)}`} />}
-            <Row label="Saldo" value={eur(t.balance)} bold color={colors.teal} />
+            <Row label="In azienda" value={eur(t.balance)} bold color={colors.teal} />
           </View>
         ))}
+        <Button
+          small
+          variant="secondary"
+          icon="bar-chart-outline"
+          title="Per anno, per mese e fondo pensione"
+          onPress={() => router.push('/tfr')}
+        />
         <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>
           Le quote arrivano dai cedolini. Aggiungi un movimento per saldo pregresso, rivalutazione annuale, anticipi o
           liquidazione a fine rapporto.

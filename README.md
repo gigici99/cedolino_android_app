@@ -8,12 +8,18 @@ I dati restano **solo sul telefono**: SQLite locale, nessun account, nessun serv
 - **Aziende e contratti**: CCNL, livello, tipo, date, RAL, mensilità, ore settimanali, giorni lavorativi, ferie e permessi annui, santo patrono, destinazione TFR. Più contratti per azienda (promozioni, cambi livello) e più aziende nel corso della carriera.
   **Aumenti CCNL** (decorrenza + € lordi/mese, la RAL cresce di importo × mensilità) e **scaglioni di apprendistato** (durata + % della RAL piena).
 - **Saldo ferie/permessi**: per ogni mese valgono i valori del cedolino; nei mesi senza cedolino calendario presenze + maturazione da contratto.
+  **Storico per anno** (residuo, maturate, godute, saldo di fine anno): il residuo passa da un anno all'altro in automatico
+  nella stessa azienda (anche tra contratti diversi) e si può correggere per singolo anno.
 - **Cedolini**: lordo, netto, INPS, IRPEF, addizionali, quota TFR (con stima lordo/13,5), giorni e ore lavorate, straordinari, ferie e permessi maturati/goduti, festività godute/non godute/lavorate, voci libere (competenze/trattenute), 13ª e 14ª.
   Il pulsante "Compila da presenze e calendario" riempie i campi presenze/festività in automatico.
 - **Presenze**: calendario mensile; i giorni lavorativi senza segnalazioni contano come lavorati. Ferie (intere o a ore), permessi a ore, malattia, smart working, straordinari, lavoro festivo, altre assenze. Saldo annuo ferie/permessi con residui dell'anno precedente e maturazione 1/12 al mese.
 - **Festività**: scaricate una volta l'anno da [Nager.Date](https://date.nager.at) (nessun dato personale inviato). Se il telefono è offline si usa un calendario calcolato localmente (Pasqua inclusa, 4 ottobre dal 2026). Il santo patrono si imposta nel contratto.
 - **Riepilogo**: lordo/netto/trattenute/TFR da inizio anno fino al mese scelto, dall'assunzione nell'azienda attuale, in carriera; confronto con la RAL pro-rata; andamento mensile; totali per azienda.
-- **TFR**: quote mensili dai cedolini più movimenti (saldo iniziale, rivalutazione, anticipo, liquidazione). Saldo per azienda e totale in carriera.
+- **TFR**: quote mensili dai cedolini più movimenti (saldo iniziale, rivalutazione, anticipo, liquidazione). Vista per anno,
+  per mese scelto (mese, progressivo, totale) e per azienda o cumulativa; TFR in azienda separato da quello versato al fondo.
+- **Fondo pensione**: data di adesione, contributo tuo e del datore (% e/o € fissi), importi reali nei cedolini e versamenti
+  volontari. Prospetto annuale del limite deducibile (5.164,57 € fino al 2025, 5.300 € dal 2026; il TFR non conta) con
+  quanto si può ancora versare.
 - **Backup**: esporta l'intero DB (`.db`) dal foglio di condivisione di sistema (Drive, File/iCloud, email, …). Il ripristino valida il file e sostituisce tutti i dati in un'unica transazione.
 
 ## Stack
@@ -87,6 +93,8 @@ le nuove tabelle vanno aggiunte anche a `TABLES` per backup e ripristino.
 Il punto di partenza è sempre la versione su `main` (l'app installata e i suoi backup):
 
 ```bash
+npm test                         # tutti i test (calcoli + database)
+npm run test:calc                # calcoli: ferie a catena, TFR, fondo pensione
 npm run test:db                  # base = main, contro il codice del branch corrente
 DB_BASE=<branch|tag> npm run test:db
 KEEP=1 npm run test:db           # conserva DB e backup generati per ispezionarli
