@@ -1,8 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Linking, Pressable, Text, View } from 'react-native';
+import { CcnlPicker } from '@/components/CcnlPicker';
+import { SpecialLeavesEditor } from '@/components/SpecialLeavesEditor';
 import {
   Button,
   Card,
@@ -34,6 +36,8 @@ import {
 import { fromDisplay, toDisplay, todayYmd } from '@/lib/dates';
 import { eur, parseNum, toInput, WEEKDAYS_SHORT } from '@/lib/format';
 import { pensionDeductionLimit } from '@/lib/tfr';
+import { buildPrefill, mergeLeaves, parseSpecialLeaves, type CcnlTemplate, type SpecialLeave } from '@/lib/ccnl';
+import { loadCcnlTemplates } from '@/lib/ccnlStore';
 import { colors } from '@/theme';
 
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
@@ -103,6 +107,17 @@ export default function ContrattoEdit() {
   const [origLeave, setOrigLeave] = useState({ vacation: DEFAULT_VACATION, permits: DEFAULT_PERMITS });
   const [steps, setSteps] = useState<StepDraft[]>([]);
   const [incs, setIncs] = useState<IncDraft[]>([]);
+  const [templates, setTemplates] = useState<CcnlTemplate[]>([]);
+  const [ccnlId, setCcnlId] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [leaves, setLeaves] = useState<SpecialLeave[]>(() => mergeLeaves([]));
+
+  // Ricarica i modelli al ritorno dalla gestione modelli
+  useFocusEffect(
+    useCallback(() => {
+      loadCcnlTemplates(db).then(setTemplates);
+    }, [db])
+  );
 
   useEffect(() => {
     if (isNew) return;
@@ -130,6 +145,9 @@ export default function ContrattoEdit() {
       }
       setPatronName(c.patron_name ?? '');
       setTfrDest(c.tfr_destination);
+      setCcnlId(c.ccnl_id);
+      // Contratti creati prima dei modelli CCNL: permessi di legge come base
+      setLeaves(c.special_leaves ? parseSpecialLeaves(c.special_leaves) : mergeLeaves([]));
       setFundName(c.pension_fund ?? '');
       setFundStart(toDisplay(c.pension_start));
       setFundEmpPct(toInput(c.pension_employee_pct));
@@ -209,6 +227,8 @@ export default function ContrattoEdit() {
       pension_employee_pct: isFund ? parseNum(fundEmpPct) : null,
       pension_employer_pct: isFund ? parseNum(fundErPct) : null,
       pension_employer_fixed: isFund ? parseNum(fundErFixed) : null,
+      ccnl_id: ccnlId,
+      special_leaves: JSON.stringify(leaves.filter((l) => l.label.trim())),
     });
     if (isNew) {
       router.back();
@@ -266,6 +286,42 @@ export default function ContrattoEdit() {
     ]);
   }
 
+  const template = templates.find((t) => t.id === ccnlId) ?? null;
+
+  /** Precompila il contratto dal modello CCNL (e dal livello, se scelto), dopo conferma. */
+  function applyTemplate(t: CcnlTemplate, levelCode: string | null) {
+    const p = buildPrefill(t, levelCode, fromDisplay(start) ?? todayYmd());
+    const apply = () => {
+      setCcnlId(t.id);
+      if (p.ccnl) setCcnl(p.ccnl);
+      if (p.level) setLevel(p.level);
+      if (p.weekly_hours != null) setWeeklyHours(toInput(p.weekly_hours));
+      if (p.work_days) setWorkDays(parseWorkDays(p.work_days));
+      if (p.monthly_payments != null) setPayments(p.monthly_payments);
+      if (p.vacation_days_year != null) setVacation(toInput(p.vacation_days_year));
+      if (p.permit_hours_year != null) setPermits(toInput(p.permit_hours_year));
+      if (p.ral != null) setRal(toInput(p.ral));
+      if (p.ral_increases.length) {
+        setIncs(p.ral_increases.map((i) => ({ date: toDisplay(i.date), monthly: toInput(i.monthly), note: i.note ?? '' })));
+      }
+      if (p.pension_fund) {
+        setFundName(p.pension_fund);
+        setFundEmpPct(toInput(p.pension_employee_pct ?? null));
+        setFundErPct(toInput(p.pension_employer_pct ?? null));
+      }
+      setLeaves(p.special_leaves);
+    };
+    Alert.alert(
+      levelCode ? `${t.name} · ${p.level}` : t.name,
+      'Verranno impostati:\n• ' + p.summary.join('\n• ') + (p.warnings.length ? '\n\n⚠ ' + p.warnings.join('\n⚠ ') : '') +
+        '\n\nPotrai modificare ogni valore prima di salvare.',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        { text: 'Precompila', onPress: apply },
+      ]
+    );
+  }
+
   const ralN = parseNum(ral);
   const monthly = ralN && payments ? ralN / payments : null;
   const isApprentice = type === 'apprendistato';
@@ -300,10 +356,84 @@ export default function ContrattoEdit() {
 
       <Card title="Inquadramento">
         <Field label="Mansione / qualifica" value={role} onChangeText={setRole} placeholder="Es. Impiegato tecnico" />
+        <Pressable
+          onPress={() => setPickerOpen(true)}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            padding: 12,
+            borderRadius: 12,
+            backgroundColor: colors.primarySoft,
+            marginBottom: 12,
+          }}
+        >
+          <Ionicons name="library-outline" size={22} color={colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontWeight: '700', color: colors.primary }}>
+              {template ? template.name : 'Scegli il CCNL per precompilare'}
+            </Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>
+              {template
+                ? template.custom
+                  ? 'Modello personale'
+                  : `Dati ${template.minimums_valid_from ? 'aggiornati al ' + toDisplay(template.minimums_valid_from) : 'di riferimento'} · tocca per cambiare`
+                : 'Livelli, minimi, ferie, permessi, fondo pensione'}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+        </Pressable>
+        {template && template.levels.length > 0 && (
+          <View style={{ marginBottom: 12 }}>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: colors.muted, marginBottom: 6 }}>
+              Livello (tocca per precompilare la RAL minima)
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {template.levels.map((l) => {
+                const active = level === l.name || level === l.code;
+                return (
+                  <Pressable
+                    key={l.code}
+                    onPress={() => applyTemplate(template, l.code)}
+                    style={{
+                      paddingVertical: 6,
+                      paddingHorizontal: 10,
+                      borderRadius: 10,
+                      backgroundColor: active ? colors.primary : colors.greySoft,
+                    }}
+                  >
+                    <Text style={{ fontWeight: '700', color: active ? '#fff' : colors.text }}>{l.code}</Text>
+                    {l.monthly_minimum != null && (
+                      <Text style={{ fontSize: 11, color: active ? '#fff' : colors.muted }}>{eur(l.monthly_minimum, 0)}</Text>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
         <FieldRow>
           <Field label="CCNL" value={ccnl} onChangeText={setCcnl} placeholder="Es. Commercio" />
           <Field label="Livello" value={level} onChangeText={setLevel} placeholder="Es. 3°" />
         </FieldRow>
+        {template && (
+          <View style={{ marginBottom: 8 }}>
+            {!!(template.vacation_note || template.permits_note || template.minimums_note || template.notes) && (
+              <Text style={{ color: colors.muted, fontSize: 12, marginBottom: 4 }}>
+                {[template.minimums_note, template.vacation_note, template.permits_note, template.notes]
+                  .filter(Boolean)
+                  .join(' ')}
+              </Text>
+            )}
+            {template.sources.slice(0, 3).map((src) => (
+              <Pressable key={src.url} onPress={() => Linking.openURL(src.url)}>
+                <Text style={{ color: colors.primary, fontSize: 12 }} numberOfLines={1}>
+                  Fonte: {src.title || src.url}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
         <Segmented<ContractType>
           label="Tipo di contratto"
           value={type}
@@ -543,12 +673,38 @@ export default function ContrattoEdit() {
         </FieldRow>
       </Card>
 
+      <Card title="Permessi speciali">
+        <Text style={{ color: colors.muted, fontSize: 12, marginBottom: 8 }}>
+          Permessi che non scalano ferie e ROL (donazione sangue, lutto, matrimonio, studio…). Puoi segnarli nel calendario
+          presenze come “Permesso speciale”. Correggi quantità o aggiungi quelli del tuo accordo aziendale.
+        </Text>
+        <SpecialLeavesEditor leaves={leaves} onChange={setLeaves} />
+      </Card>
+
       <Card title="Note">
         <Field label="Note" value={notes} onChangeText={setNotes} multiline />
       </Card>
 
       <Button title="Salva contratto" icon="checkmark" onPress={save} />
       {!isNew && <Button title="Elimina contratto" variant="danger" icon="trash-outline" onPress={remove} />}
+      <CcnlPicker
+        visible={pickerOpen}
+        templates={templates}
+        selectedId={ccnlId}
+        onClose={() => setPickerOpen(false)}
+        onManage={() => {
+          setPickerOpen(false);
+          router.push('/ccnl');
+        }}
+        onSelect={(t) => {
+          setPickerOpen(false);
+          if (!t) {
+            setCcnlId(null);
+            return;
+          }
+          applyTemplate(t, null);
+        }}
+      />
     </Screen>
   );
 }

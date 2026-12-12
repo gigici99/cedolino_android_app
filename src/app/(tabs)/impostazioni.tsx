@@ -130,6 +130,14 @@ export default function Impostazioni() {
           );
         })}
       </Card>
+      <Card>
+        <ListItem
+          icon="library-outline"
+          title="Modelli CCNL"
+          subtitle="Livelli, minimi, ferie, permessi e fondi dei CCNL più diffusi; i tuoi modelli personali"
+          onPress={() => router.push("/ccnl")}
+        />
+      </Card>
 
       <SectionTitle>Festività nazionali</SectionTitle>
       <Card>

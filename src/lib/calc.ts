@@ -88,6 +88,9 @@ export type MonthSummary = {
   /** Giorni/ore lavorati in festivo o giorno di riposo */
   holidayWorkedDays: number;
   holidayWorkedHours: number;
+  /** Permessi speciali (donazione sangue, lutto, L.104, matrimonio…): non scalano ferie né ROL */
+  specialDays: number;
+  specialHours: number;
 };
 
 /**
@@ -102,7 +105,7 @@ export function summarizeMonth(c: Contract, days: DayInfo[]): MonthSummary {
   const s: MonthSummary = {
     workingDays: 0, workedDays: 0, workedHours: 0, vacationDays: 0, permitHours: 0, sickDays: 0, smartDays: 0,
     absenceDays: 0, overtimeHours: 0, holidaysEnjoyed: 0, holidaysNotEnjoyed: 0, holidaysWorked: 0, holidayNames: [],
-    expectedHours: 0, holidayWorkedDays: 0, holidayWorkedHours: 0,
+    expectedHours: 0, holidayWorkedDays: 0, holidayWorkedHours: 0, specialDays: 0, specialHours: 0,
   };
   for (const d of days) {
     if (!d.inContract) continue;
@@ -125,6 +128,11 @@ export function summarizeMonth(c: Contract, days: DayInfo[]): MonthSummary {
       case 'assenza': s.absenceDays++; break;
       case 'smart': s.smartDays++; break;
       case 'straordinario': s.overtimeHours += a.hours ?? 0; break;
+      // Permesso speciale: con ore è parziale (come un permesso), senza ore vale l'intera giornata.
+      case 'permesso_speciale':
+        if (a.hours) s.specialHours += a.hours;
+        else s.specialDays++;
+        break;
       case 'lavoro_festivo':
         // Le ore indicate sostituiscono la giornata standard (prima venivano sommate due volte).
         s.holidayWorkedDays++;
@@ -132,10 +140,10 @@ export function summarizeMonth(c: Contract, days: DayInfo[]): MonthSummary {
         break;
     }
   }
-  const ordinaryDays = s.workingDays - s.vacationDays - s.sickDays - s.absenceDays;
+  const ordinaryDays = s.workingDays - s.vacationDays - s.sickDays - s.absenceDays - s.specialDays;
   s.expectedHours = s.workingDays * dh;
   s.workedDays = Math.max(0, ordinaryDays + s.holidayWorkedDays);
-  s.workedHours = Math.max(0, ordinaryDays * dh - s.permitHours) + s.holidayWorkedHours + s.overtimeHours;
+  s.workedHours = Math.max(0, ordinaryDays * dh - s.permitHours - s.specialHours) + s.holidayWorkedHours + s.overtimeHours;
   return s;
 }
 

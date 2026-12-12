@@ -37,6 +37,7 @@ import {
 import { buildMonth, dailyHours, summarizeMonth, type DayInfo } from '@/lib/calc';
 import type { LeaveYear } from '@/lib/leave';
 import { loadLeaveHistory } from '@/lib/leaveData';
+import { leaveAllowanceYear, mergeLeaves, parseSpecialLeaves, type SpecialLeave } from '@/lib/ccnl';
 import { currentYearMonth, daysInMonth, toDisplay, todayYmd, ymd } from '@/lib/dates';
 import { fmtQty, MONTHS, parseNum, toInput } from '@/lib/format';
 import { ensureHolidays } from '@/lib/holidays';
@@ -51,6 +52,7 @@ const TYPES: Record<AttendanceType, TypeMeta> = {
   smart: { label: 'Smart working', short: 'SW', color: colors.teal, bg: colors.tealSoft, icon: 'laptop-outline' },
   straordinario: { label: 'Straordinario', short: 'S+', color: colors.primary, bg: colors.primarySoft, icon: 'flash-outline', hours: 'required' },
   lavoro_festivo: { label: 'Lavoro in festivo', short: 'LF', color: colors.green, bg: colors.greenSoft, icon: 'briefcase-outline', hours: 'optional' },
+  permesso_speciale: { label: 'Permesso speciale (lutto, sangue, 104…)', short: 'PS', color: colors.green, bg: colors.greenSoft, icon: 'heart-outline', hours: 'optional' },
   assenza: { label: 'Altra assenza', short: 'A', color: colors.muted, bg: colors.greySoft, icon: 'remove-circle-outline' },
 };
 
@@ -67,6 +69,7 @@ export default function Presenze() {
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [att, setAtt] = useState<Attendance[]>([]);
   const [history, setHistory] = useState<LeaveYear[]>([]);
+  const [yearSpecial, setYearSpecial] = useState<Attendance[]>([]);
   const [companyContractIds, setCompanyContractIds] = useState<number[]>([]);
   const [selected, setSelected] = useState<DayInfo | null>(null);
   const [editCarry, setEditCarry] = useState(false);
@@ -95,8 +98,13 @@ export default function Presenze() {
     setHolidays(hol);
     const cur = list.find((c) => c.id === cid);
     if (cur) {
-      const [a, lh] = await Promise.all([listAttendance(db, cur.id, first, last), loadLeaveHistory(db, cur, year)]);
+      const [a, lh, ya] = await Promise.all([
+        listAttendance(db, cur.id, first, last),
+        loadLeaveHistory(db, cur, year),
+        listAttendance(db, cur.id, `${year}-01-01`, `${year}-12-31`),
+      ]);
       setAtt(a);
+      setYearSpecial(ya.filter((x) => x.type === 'permesso_speciale'));
       setHistory(lh.history);
       setCompanyContractIds(lh.contractIds);
     }
@@ -115,6 +123,11 @@ export default function Presenze() {
   );
   const summary = useMemo(() => (contract ? summarizeMonth(contract, days) : null), [contract, days]);
   const leave = useMemo(() => history.find((h) => h.year === year) ?? null, [history, year]);
+  /** Permessi speciali del contratto (contratti creati prima dei modelli CCNL: quelli di legge). */
+  const specialLeaves = useMemo<SpecialLeave[]>(
+    () => (contract?.special_leaves ? parseSpecialLeaves(contract.special_leaves) : mergeLeaves([])),
+    [contract]
+  );
 
   function shiftMonth(delta: number) {
     let m = month + delta;
@@ -258,6 +271,15 @@ export default function Presenze() {
           {summary.sickDays > 0 && <Row label="Malattia" value={`${summary.sickDays} gg`} color={colors.red} />}
           {summary.smartDays > 0 && <Row label="Smart working" value={`${summary.smartDays} gg`} color={colors.teal} />}
           {summary.absenceDays > 0 && <Row label="Altre assenze" value={`${summary.absenceDays} gg`} />}
+          {(summary.specialDays > 0 || summary.specialHours > 0) && (
+            <Row
+              label="Permessi speciali"
+              value={[summary.specialDays ? `${summary.specialDays} gg` : '', summary.specialHours ? `${fmtQty(summary.specialHours)} h` : '']
+                .filter(Boolean)
+                .join(' · ')}
+              color={colors.green}
+            />
+          )}
           {summary.overtimeHours > 0 && <Row label="Straordinari" value={`${fmtQty(summary.overtimeHours)} h`} />}
           <Row label="Festività godute" value={String(summary.holidaysEnjoyed)} />
           <Row
@@ -339,14 +361,54 @@ export default function Presenze() {
         </Card>
       )}
 
+      {yearSpecial.length > 0 && (
+        <Card title={`Permessi speciali ${year}`}>
+          {specialLeaves
+            .map((l) => {
+              const used = yearSpecial.filter((a) => a.leave_key === l.key);
+              if (!used.length) return null;
+              const dh = dailyHours(contract);
+              const qty =
+                l.unit === 'ore'
+                  ? used.reduce((s2, a) => s2 + (a.hours ?? dh), 0)
+                  : used.reduce((s2, a) => s2 + (a.hours ? a.hours / dh : 1), 0);
+              const allow = leaveAllowanceYear(l);
+              return (
+                <Row
+                  key={l.key}
+                  label={l.label}
+                  value={`${fmtQty(qty)}${allow != null ? ' / ' + fmtQty(allow) : ''} ${l.unit}`}
+                  hint={
+                    allow != null
+                      ? `rimangono ${fmtQty(Math.max(0, allow - qty))} ${l.unit}${l.per === 'mese' ? ' (spettanza mensile × 12)' : ''}`
+                      : `${used.length} volte nell’anno`
+                  }
+                  color={allow != null && qty > allow ? colors.red : colors.green}
+                />
+              );
+            })
+            .filter(Boolean)}
+          {yearSpecial.some((a) => !specialLeaves.some((l) => l.key === a.leave_key)) && (
+            <Row
+              label="Altri permessi speciali"
+              value={`${yearSpecial.filter((a) => !specialLeaves.some((l) => l.key === a.leave_key)).length} gg`}
+            />
+          )}
+          <Text style={{ color: colors.muted, fontSize: 12, marginTop: 6 }}>
+            Non scalano ferie e permessi ROL. Le spettanze vengono dal contratto (scheda contratto → Permessi speciali).
+          </Text>
+        </Card>
+      )}
+
       <DayModal
         day={selected}
         dailyH={dailyHours(contract)}
         onClose={() => setSelected(null)}
-        onSave={async (type, hours, note) => {
+        leaves={specialLeaves}
+        onSave={async (type, hours, note, leaveKey) => {
           if (!selected) return;
           if (type == null) await clearAttendance(db, contract.id, selected.date);
-          else await setAttendance(db, { contract_id: contract.id, date: selected.date, type, hours, note });
+          else await setAttendance(db, { contract_id: contract.id, date: selected.date, type, hours, note, leave_key: leaveKey });
           setSelected(null);
           load();
         }}
@@ -419,15 +481,18 @@ function LeaveBlock(p: {
 function DayModal({
   day,
   dailyH,
+  leaves,
   onClose,
   onSave,
 }: {
   day: DayInfo | null;
   dailyH: number;
+  leaves: SpecialLeave[];
   onClose: () => void;
-  onSave: (type: AttendanceType | null, hours: number | null, note: string | null) => void;
+  onSave: (type: AttendanceType | null, hours: number | null, note: string | null, leaveKey: string | null) => void;
 }) {
   const [type, setType] = useState<AttendanceType | null>(null);
+  const [leaveKey, setLeaveKey] = useState<string | null>(null);
   const [hours, setHours] = useState('');
   const [note, setNote] = useState('');
   const [lastDate, setLastDate] = useState<string | null>(null);
@@ -438,6 +503,7 @@ function DayModal({
     setType(day.att?.type ?? null);
     setHours(toInput(day.att?.hours ?? null));
     setNote(day.att?.note ?? '');
+    setLeaveKey(day.att?.leave_key ?? null);
   }
 
   if (!day) return null;
@@ -449,7 +515,11 @@ function DayModal({
       Alert.alert('Ore mancanti', 'Indica il numero di ore.');
       return;
     }
-    onSave(type, meta?.hours ? h : null, note.trim() || null);
+    if (type === 'permesso_speciale' && !leaveKey) {
+      Alert.alert('Quale permesso?', 'Scegli il tipo di permesso speciale.');
+      return;
+    }
+    onSave(type, meta?.hours ? h : null, note.trim() || null, type === 'permesso_speciale' ? leaveKey : null);
   }
 
   return (
@@ -483,6 +553,19 @@ function DayModal({
             </Pressable>
           ))}
 
+          {type === 'permesso_speciale' && (
+            <View style={{ marginTop: 12 }}>
+              <Text style={{ fontWeight: '600', color: colors.muted, marginBottom: 6 }}>Tipo di permesso</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {leaves.map((l) => (
+                  <Chip key={l.key} label={l.label} active={leaveKey === l.key} onPress={() => setLeaveKey(l.key)} color={colors.green} />
+                ))}
+              </View>
+              {leaves.length === 0 && (
+                <Text style={{ color: colors.muted }}>Nessun permesso speciale nel contratto: aggiungili dalla scheda contratto.</Text>
+              )}
+            </View>
+          )}
           {meta?.hours && (
             <View style={{ marginTop: 12 }}>
               <NumField

@@ -21,6 +21,8 @@ const dump = (d: DatabaseSync, cols: (t: string) => string[] = colsOf(d)) =>
   Object.fromEntries(
     TABLES.map((t) => {
       const cs = cols(t);
+      // tabella nata in una versione successiva alla base: per il confronto è vuota
+      if (!cs.length) return [t, []];
       const where = t === 'settings' ? "WHERE key <> 'last_backup'" : '';
       return [t, d.prepare(`SELECT ${cs.join(',')} FROM ${t} ${where} ORDER BY ${cs.join(',')}`).all()];
     })
@@ -102,6 +104,12 @@ async function freshCurrent(name: string) {
   src.exec(`UPDATE contracts SET tfr_destination = 'fondo', pension_fund = 'Fon.Te.', pension_start = '2026-06-01',
     pension_employee_pct = 1, pension_employer_pct = 2, pension_employer_fixed = 10 WHERE id = 2`);
   src.exec(`UPDATE payslips SET fund_employee = 26.15, fund_employer = 62.3, fund_voluntary = 500 WHERE contract_id = 2 AND month = 12`);
+  // Funzioni della v5: modello CCNL personale, CCNL e permessi speciali nel contratto, permesso speciale in presenze
+  src.exec(`INSERT INTO ccnl_templates(id, name, data, base_id, updated_at)
+    VALUES ('custom-test', 'Commercio aziendale', '{"id":"custom-test","name":"Commercio aziendale","levels":[{"code":"3","name":"3° livello","monthly_minimum":1900}],"special_leaves":[],"sources":[],"custom":true}', 'commercio-terziario', '2026-12-12')`);
+  src.exec(`UPDATE contracts SET ccnl_id = 'custom-test',
+    special_leaves = '[{"key":"donazione_sangue","label":"Donazione sangue","amount":1,"unit":"giorni","paid":true,"per":"evento"}]' WHERE id = 2`);
+  src.exec(`INSERT INTO attendance(contract_id, date, type, hours, note, leave_key) VALUES (2, '2026-04-14', 'permesso_speciale', NULL, NULL, 'donazione_sangue')`);
   const tfrSrc = (await getTfrSummary(wrap(src))).find((t) => t.company_id === 2)!;
   ok(Math.abs(tfrSrc.fund - 7 * 193.73) < 0.01 && Math.abs(tfrSrc.quotas - 5 * 193.73) < 0.01, '4. TFR al fondo da giugno, prima in azienda');
   await exportBackup(wrap(src));
@@ -116,6 +124,10 @@ async function freshCurrent(name: string) {
   const c2 = (await listContracts(wrap(dst), 2))[0];
   const p12 = dst.prepare('SELECT fund_employee, fund_employer, fund_voluntary FROM payslips WHERE contract_id = 2 AND month = 12').get() as any;
   ok(c2.pension_fund === 'Fon.Te.' && c2.pension_start === '2026-06-01' && p12.fund_voluntary === 500, '4. dati fondo pensione presenti dopo import');
+  const tpl = dst.prepare("SELECT name FROM ccnl_templates WHERE id = 'custom-test'").get() as any;
+  const ps = dst.prepare("SELECT leave_key FROM attendance WHERE type = 'permesso_speciale'").get() as any;
+  ok(tpl?.name === 'Commercio aziendale' && c2.ccnl_id === 'custom-test' && ps?.leave_key === 'donazione_sangue',
+    '4. modello CCNL personale, CCNL del contratto e permesso speciale presenti dopo import');
   fs.writeFileSync(`${dir}/current-version.txt`, String(DATABASE_VERSION));
 
   console.log(fails ? `\n${fails} TEST FALLITI` : '');

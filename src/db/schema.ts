@@ -1,12 +1,13 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'cedolino.db';
-export const DATABASE_VERSION = 4;
+export const DATABASE_VERSION = 5;
 
 /** Tabelle in ordine "genitori prima dei figli" (usato da backup/ripristino). */
 export const TABLES = [
   'settings',
   'holidays',
+  'ccnl_templates',
   'companies',
   'contracts',
   'payslips',
@@ -168,7 +169,23 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase, opts: { wal?: boolea
     await db.execAsync(`ALTER TABLE payslips ADD COLUMN fund_voluntary REAL;`);
     v = 4;
   }
-  // if (v < 5) { await db.execAsync(`ALTER TABLE ...`); v = 5; }
+  if (v < 5) {
+    // Modelli CCNL personali (JSON nello stesso formato dei modelli inclusi nell'app, vedi lib/ccnl).
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS ccnl_templates (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      data TEXT NOT NULL,
+      base_id TEXT,
+      updated_at TEXT
+    );`);
+    // CCNL scelto (id del modello) e permessi speciali del contratto (JSON, modificabili).
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN ccnl_id TEXT;`);
+    await db.execAsync(`ALTER TABLE contracts ADD COLUMN special_leaves TEXT;`);
+    // Presenze di tipo "permesso_speciale": quale permesso (chiave in special_leaves).
+    await db.execAsync(`ALTER TABLE attendance ADD COLUMN leave_key TEXT;`);
+    v = 5;
+  }
+  // if (v < 6) { await db.execAsync(`ALTER TABLE ...`); v = 6; }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
 }

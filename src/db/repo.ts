@@ -46,6 +46,10 @@ export type Contract = {
   pension_employer_pct: number | null;
   /** Contributo del datore, € fissi al mese (in aggiunta o in alternativa alla %) */
   pension_employer_fixed: number | null;
+  /** Id del modello CCNL usato per precompilare (incluso nell'app o personale) */
+  ccnl_id: string | null;
+  /** JSON dei permessi speciali del contratto, vedi lib/ccnl SpecialLeave */
+  special_leaves: string | null;
 };
 
 export type ContractWithCompany = Contract & { company_name: string };
@@ -103,7 +107,8 @@ export type AttendanceType =
   | 'smart'
   | 'lavoro_festivo'
   | 'straordinario'
-  | 'assenza';
+  | 'assenza'
+  | 'permesso_speciale';
 
 export type Attendance = {
   id: number;
@@ -112,6 +117,8 @@ export type Attendance = {
   type: AttendanceType;
   hours: number | null;
   note: string | null;
+  /** Per i permessi speciali: chiave del permesso (vedi contracts.special_leaves) */
+  leave_key?: string | null;
 };
 
 export type LeaveBalance = { contract_id: number; year: number; vacation_carry: number; permit_carry: number };
@@ -171,7 +178,7 @@ export async function deleteCompany(db: SQLiteDatabase, id: number) {
 const CONTRACT_COLS = `c.id, c.company_id, c.role, c.ccnl, c.level, c.contract_type, c.start_date, c.end_date, c.ral,
   c.monthly_payments, c.weekly_hours, c.work_days, c.vacation_days_year, c.permit_hours_year, c.patron_day,
   c.patron_name, c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases, c.pension_fund, c.pension_start,
-  c.pension_employee_pct, c.pension_employer_pct, c.pension_employer_fixed`;
+  c.pension_employee_pct, c.pension_employer_pct, c.pension_employer_fixed, c.ccnl_id, c.special_leaves`;
 
 export function listContracts(db: SQLiteDatabase, companyId?: number) {
   if (companyId != null) {
@@ -218,14 +225,15 @@ export async function saveContract(db: SQLiteDatabase, c: Omit<Contract, 'id'> &
     c.weekly_hours, c.work_days, c.vacation_days_year, c.permit_hours_year, c.patron_day, c.patron_name,
     c.tfr_destination, c.notes, c.apprentice_steps, c.ral_increases, c.pension_fund ?? null, c.pension_start ?? null,
     c.pension_employee_pct ?? null, c.pension_employer_pct ?? null, c.pension_employer_fixed ?? null,
+    c.ccnl_id ?? null, c.special_leaves ?? null,
   ];
   if (c.id) {
     await db.runAsync(
       `UPDATE contracts SET company_id = ?, role = ?, ccnl = ?, level = ?, contract_type = ?, start_date = ?, end_date = ?,
        ral = ?, monthly_payments = ?, weekly_hours = ?, work_days = ?, vacation_days_year = ?, permit_hours_year = ?,
        patron_day = ?, patron_name = ?, tfr_destination = ?, notes = ?, apprentice_steps = ?, ral_increases = ?,
-       pension_fund = ?, pension_start = ?, pension_employee_pct = ?, pension_employer_pct = ?, pension_employer_fixed = ?
-       WHERE id = ?`,
+       pension_fund = ?, pension_start = ?, pension_employee_pct = ?, pension_employer_pct = ?, pension_employer_fixed = ?,
+       ccnl_id = ?, special_leaves = ? WHERE id = ?`,
       [...vals, c.id]
     );
     return c.id;
@@ -234,8 +242,8 @@ export async function saveContract(db: SQLiteDatabase, c: Omit<Contract, 'id'> &
     `INSERT INTO contracts(company_id, role, ccnl, level, contract_type, start_date, end_date, ral, monthly_payments,
      weekly_hours, work_days, vacation_days_year, permit_hours_year, patron_day, patron_name, tfr_destination, notes,
      apprentice_steps, ral_increases, pension_fund, pension_start, pension_employee_pct, pension_employer_pct,
-     pension_employer_fixed)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     pension_employer_fixed, ccnl_id, special_leaves)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     vals
   );
   return r.lastInsertRowId;
@@ -455,16 +463,18 @@ export function listAttendance(db: SQLiteDatabase, contractId: number, from: str
 
 export async function setAttendance(
   db: SQLiteDatabase,
-  a: { contract_id: number; date: string; type: AttendanceType; hours: number | null; note: string | null }
+  a: { contract_id: number; date: string; type: AttendanceType; hours: number | null; note: string | null; leave_key?: string | null }
 ) {
   await db.runAsync(
-    `INSERT INTO attendance(contract_id, date, type, hours, note) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(contract_id, date) DO UPDATE SET type = excluded.type, hours = excluded.hours, note = excluded.note`,
+    `INSERT INTO attendance(contract_id, date, type, hours, note, leave_key) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(contract_id, date) DO UPDATE SET type = excluded.type, hours = excluded.hours, note = excluded.note,
+       leave_key = excluded.leave_key`,
     a.contract_id,
     a.date,
     a.type,
     a.hours,
-    a.note
+    a.note,
+    a.type === 'permesso_speciale' ? a.leave_key ?? null : null
   );
 }
 
@@ -643,4 +653,29 @@ export function listHolidaysBetween(db: SQLiteDatabase, from: string, to: string
 
 export function getNextHoliday(db: SQLiteDatabase) {
   return db.getFirstAsync<Holiday>('SELECT * FROM holidays WHERE date >= ? ORDER BY date LIMIT 1', todayYmd());
+}
+
+// ---------- Modelli CCNL personali ----------
+
+export type CcnlTemplateRow = { id: string; name: string; data: string; base_id: string | null; updated_at: string | null };
+
+export function listCcnlTemplateRows(db: SQLiteDatabase) {
+  return db.getAllAsync<CcnlTemplateRow>('SELECT * FROM ccnl_templates ORDER BY name COLLATE NOCASE');
+}
+
+export async function saveCcnlTemplateRow(db: SQLiteDatabase, r: Omit<CcnlTemplateRow, 'updated_at'>) {
+  await db.runAsync(
+    `INSERT INTO ccnl_templates(id, name, data, base_id, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET name = excluded.name, data = excluded.data, base_id = excluded.base_id,
+       updated_at = excluded.updated_at`,
+    r.id,
+    r.name,
+    r.data,
+    r.base_id,
+    new Date().toISOString()
+  );
+}
+
+export async function deleteCcnlTemplateRow(db: SQLiteDatabase, id: string) {
+  await db.runAsync('DELETE FROM ccnl_templates WHERE id = ?', id);
 }

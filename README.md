@@ -7,6 +7,15 @@ I dati restano **solo sul telefono**: SQLite locale, nessun account, nessun serv
 
 - **Aziende e contratti**: CCNL, livello, tipo, date, RAL, mensilità, ore settimanali, giorni lavorativi, ferie e permessi annui, santo patrono, destinazione TFR. Più contratti per azienda (promozioni, cambi livello) e più aziende nel corso della carriera.
   **Aumenti CCNL** (decorrenza + € lordi/mese, la RAL cresce di importo × mensilità) e **scaglioni di apprendistato** (durata + % della RAL piena).
+- **Modelli CCNL**: 21 CCNL tra i più diffusi (metalmeccanici industria/PMI/artigiani, commercio, turismo, chimico,
+  gomma-plastica, alimentare, tessile, legno, edilizia, logistica, multiservizi, vigilanza, domestico, credito, assicurazioni,
+  TLC, studi professionali, cooperative sociali, sanità privata) con livelli, minimi tabellari datati e tranche future,
+  mensilità, orario, ferie, ROL/ex festività, fondo pensione, permessi speciali e fonti. Scegliendo CCNL e livello il contratto
+  si precompila (RAL minima, aumenti CCNL futuri, ferie, permessi, fondo); tutto resta modificabile. I modelli inclusi sono in
+  sola lettura: si duplicano in **modelli personali** (inclusi nel backup) per accordi aziendali o minimi aggiornati.
+  Dati in `src/data/ccnl.ts`, aggiornati alla data indicata nel file: verificare sempre con la busta paga.
+- **Permessi speciali**: per contratto (lutto, donazione sangue/midollo, L. 104, seggio, matrimonio, studio…), segnabili nel
+  calendario presenze senza scalare ferie/ROL, con usati e spettanti per anno.
 - **Saldo ferie/permessi**: per ogni mese valgono i valori del cedolino; nei mesi senza cedolino calendario presenze + maturazione da contratto.
   **Storico per anno** (residuo, maturate, godute, saldo di fine anno): il residuo passa da un anno all'altro in automatico
   nella stessa azienda (anche tra contratti diversi) e si può correggere per singolo anno.
