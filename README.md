@@ -68,7 +68,11 @@ dopo averli validati. I backup di versioni precedenti vengono migrati allo schem
 
 ## Licenza
 
-GPL-3.0, vedi [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE): puoi usare, studiare, modificare e condividere questo software per scopi
+**non commerciali** (uso personale, studio, hobby, enti non profit). **Non è consentito venderlo o usarlo per scopi
+commerciali** senza il permesso dell'autore.
+
+Required Notice: Copyright (c) 2026 gigici99 (https://github.com/gigici99)
 
 ## Aggiungere una migrazione
 
