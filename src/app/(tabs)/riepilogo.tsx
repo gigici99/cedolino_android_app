@@ -47,16 +47,29 @@ function ymLabel(v: number | null) {
 
 function TotalsBlock({ t }: { t: Totals }) {
   const deductions = t.social + t.irpef + t.local;
+  // Parte delle addizionali inserita come importo unico (cedolini precedenti alla suddivisione).
+  const unsplit = Math.max(0, t.local - t.regional - t.municipal - t.advance);
+  const localHint = [
+    t.regional > 0 ? `regionale ${eur(t.regional)}` : '',
+    t.municipal > 0 ? `comunale ${eur(t.municipal)}` : '',
+    t.advance > 0 ? `acconto com. ${eur(t.advance)}` : '',
+    unsplit >= 0.01 ? `non suddivise ${eur(unsplit)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <>
       <Row label="Lordo" value={eur(t.gross)} />
       <Row label="Netto" value={eur(t.net)} bold color={colors.green} />
       {deductions > 0 && (
-        <Row
-          label="Trattenute (INPS + IRPEF + add.)"
-          value={eur(deductions)}
-          hint={`INPS ${eur(t.social)} · IRPEF ${eur(t.irpef)} · Add. ${eur(t.local)}`}
-        />
+        <>
+          <Row
+            label="Trattenute (INPS + IRPEF + add.)"
+            value={eur(deductions)}
+            hint={`INPS ${eur(t.social)} · IRPEF ${eur(t.irpef)} · Add. ${eur(t.local)}`}
+          />
+          {t.local > 0 && <Row label="Addizionali" value={eur(t.local)} hint={localHint || undefined} />}
+        </>
       )}
       <Row label="TFR maturato" value={eur(t.tfr)} color={colors.teal} />
       {t.gross > 0 && <Row label="Netto / lordo" value={`${fmtNum((t.net / t.gross) * 100, 1)} %`} />}

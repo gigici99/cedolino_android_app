@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 export const DB_NAME = 'cedolino.db';
-export const DATABASE_VERSION = 2;
+export const DATABASE_VERSION = 3;
 
 /** Tabelle in ordine "genitori prima dei figli" (usato da backup/ripristino). */
 export const TABLES = [
@@ -146,7 +146,15 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase, opts: { wal?: boolea
     await db.execAsync(`ALTER TABLE contracts ADD COLUMN ral_increases TEXT;`);
     v = 2;
   }
-  // if (v < 3) { await db.execAsync(`ALTER TABLE ...`); v = 3; }
+  if (v < 3) {
+    // Addizionali separate. local_taxes resta come totale (somma delle tre) per i riepiloghi
+    // e per i cedolini inseriti prima, dove l'addizionale era un unico importo.
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN regional_tax REAL;`);
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN municipal_tax REAL;`);
+    await db.execAsync(`ALTER TABLE payslips ADD COLUMN municipal_advance REAL;`);
+    v = 3;
+  }
+  // if (v < 4) { await db.execAsync(`ALTER TABLE ...`); v = 4; }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
 }

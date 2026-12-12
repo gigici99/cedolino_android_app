@@ -52,7 +52,11 @@ export type Payslip = {
   net: number;
   social_contrib: number | null;
   irpef: number | null;
+  /** Totale addizionali (= regionale + comunale + acconto comunale, o importo unico nei cedolini vecchi). */
   local_taxes: number | null;
+  regional_tax: number | null;
+  municipal_tax: number | null;
+  municipal_advance: number | null;
   tfr_quota: number | null;
   worked_days: number | null;
   worked_hours: number | null;
@@ -290,6 +294,16 @@ export function getLastPayslip(db: SQLiteDatabase) {
   );
 }
 
+/** Ultimo cedolino di un contratto precedente al mese indicato (per copiare le voci ricorrenti). */
+export function getPreviousPayslip(db: SQLiteDatabase, contractId: number, year: number, month: number) {
+  return db.getFirstAsync<Payslip>(
+    `SELECT * FROM payslips WHERE contract_id = ? AND (year * 100 + month) < ?
+     ORDER BY year DESC, month DESC, CASE kind WHEN 'mensile' THEN 0 ELSE 1 END, id DESC LIMIT 1`,
+    contractId,
+    year * 100 + month
+  );
+}
+
 export function findPayslip(db: SQLiteDatabase, contractId: number, year: number, month: number, kind: PayslipKind) {
   return db.getFirstAsync<Payslip>(
     'SELECT * FROM payslips WHERE contract_id = ? AND year = ? AND month = ? AND kind = ?',
@@ -308,6 +322,7 @@ const PAYSLIP_FIELDS = [
   'contract_id', 'year', 'month', 'kind', 'gross', 'net', 'social_contrib', 'irpef', 'local_taxes', 'tfr_quota',
   'worked_days', 'worked_hours', 'overtime_hours', 'vacation_accrued', 'vacation_taken', 'permit_accrued',
   'permit_taken', 'holidays_enjoyed', 'holidays_not_enjoyed', 'holidays_worked', 'notes',
+  'regional_tax', 'municipal_tax', 'municipal_advance',
 ] as const;
 
 export async function savePayslip(
@@ -358,12 +373,17 @@ export type Totals = {
   social: number;
   irpef: number;
   local: number;
+  regional: number;
+  municipal: number;
+  advance: number;
   tfr: number;
 };
 
 const TOTALS_SELECT = `COUNT(*) AS count, COALESCE(SUM(p.gross),0) AS gross, COALESCE(SUM(p.net),0) AS net,
   COALESCE(SUM(p.social_contrib),0) AS social, COALESCE(SUM(p.irpef),0) AS irpef,
-  COALESCE(SUM(p.local_taxes),0) AS local, COALESCE(SUM(p.tfr_quota),0) AS tfr`;
+  COALESCE(SUM(p.local_taxes),0) AS local, COALESCE(SUM(p.regional_tax),0) AS regional,
+  COALESCE(SUM(p.municipal_tax),0) AS municipal, COALESCE(SUM(p.municipal_advance),0) AS advance,
+  COALESCE(SUM(p.tfr_quota),0) AS tfr`;
 
 /** Somme dei cedolini in un intervallo anno-mese (estremi inclusi, formato 202601). */
 export async function getTotals(
@@ -381,7 +401,7 @@ export async function getTotals(
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`,
     params
   );
-  return r ?? { count: 0, gross: 0, net: 0, social: 0, irpef: 0, local: 0, tfr: 0 };
+  return r ?? { count: 0, gross: 0, net: 0, social: 0, irpef: 0, local: 0, regional: 0, municipal: 0, advance: 0, tfr: 0 };
 }
 
 export function getMonthlySeries(db: SQLiteDatabase, year: number) {

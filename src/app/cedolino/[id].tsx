@@ -21,6 +21,7 @@ import {
   deletePayslip,
   findPayslip,
   getPayslip,
+  getPreviousPayslip,
   listAttendance,
   listContracts,
   listHolidaysBetween,
@@ -36,18 +37,34 @@ import { currentYearMonth, daysInMonth, ymd } from '@/lib/dates';
 import { eur, MONTHS_SHORT, parseNum, toInput } from '@/lib/format';
 import { colors } from '@/theme';
 
+type ItemDraft = { description: string; kind: 'competenza' | 'trattenuta'; quantity: string; amount: string };
+
 type NumKey =
   | 'gross' | 'net' | 'social_contrib' | 'irpef' | 'local_taxes' | 'tfr_quota' | 'worked_days' | 'worked_hours'
   | 'overtime_hours' | 'vacation_accrued' | 'vacation_taken' | 'permit_accrued' | 'permit_taken'
-  | 'holidays_enjoyed' | 'holidays_not_enjoyed' | 'holidays_worked';
+  | 'holidays_enjoyed' | 'holidays_not_enjoyed' | 'holidays_worked'
+  | 'regional_tax' | 'municipal_tax' | 'municipal_advance';
 
 const NUM_KEYS: NumKey[] = [
   'gross', 'net', 'social_contrib', 'irpef', 'local_taxes', 'tfr_quota', 'worked_days', 'worked_hours',
   'overtime_hours', 'vacation_accrued', 'vacation_taken', 'permit_accrued', 'permit_taken', 'holidays_enjoyed',
-  'holidays_not_enjoyed', 'holidays_worked',
+  'holidays_not_enjoyed', 'holidays_worked', 'regional_tax', 'municipal_tax', 'municipal_advance',
 ];
 
-type ItemDraft = { description: string; kind: 'competenza' | 'trattenuta'; quantity: string; amount: string };
+/** Addizionali separate: la loro somma va in local_taxes (usato dai riepiloghi). */
+const LOCAL_KEYS = ['regional_tax', 'municipal_tax', 'municipal_advance'] as const;
+
+/** Voci frequenti da aggiungere con un tocco. */
+const QUICK_ITEMS: { description: string; kind: ItemDraft['kind'] }[] = [
+  { description: 'Straordinari', kind: 'competenza' },
+  { description: 'Superminimo', kind: 'competenza' },
+  { description: 'Trattamento integrativo', kind: 'competenza' },
+  { description: 'Premio di risultato', kind: 'competenza' },
+  { description: 'Buoni pasto', kind: 'competenza' },
+  { description: 'Fondo pensione', kind: 'trattenuta' },
+  { description: 'Trattenuta sindacale', kind: 'trattenuta' },
+  { description: 'Conguaglio IRPEF', kind: 'trattenuta' },
+];
 
 /** Contratto attivo nel mese indicato (se più contratti), altrimenti il più recente. */
 function contractForMonth(list: ContractWithCompany[], year: number, month: number) {
@@ -74,6 +91,8 @@ export default function CedolinoEdit() {
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<ItemDraft[]>([]);
   const [showDetails, setShowDetails] = useState(false);
+  /** Cedolino inserito prima delle addizionali separate: importo unico in local_taxes. */
+  const [legacyLocal, setLegacyLocal] = useState(false);
 
   const set = (k: NumKey) => (s: string) => setVals((v) => ({ ...v, [k]: s }));
 
@@ -94,6 +113,7 @@ export default function CedolinoEdit() {
           setKind(p.kind);
           setNotes(p.notes ?? '');
           setVals(Object.fromEntries(NUM_KEYS.map((k) => [k, toInput(p[k])])) as Record<NumKey, string>);
+          setLegacyLocal(p.local_taxes != null && LOCAL_KEYS.every((k) => p[k] == null));
           const its = await listPayslipItems(db, p.id);
           setItems(
             its.map((i) => ({
@@ -141,6 +161,26 @@ export default function CedolinoEdit() {
     );
   }
 
+  async function copyFromPrevious() {
+    if (!contract) return;
+    const prev = await getPreviousPayslip(db, contract.id, year, month);
+    if (!prev) {
+      Alert.alert('Nessun cedolino precedente', 'Non ci sono cedolini prima di questo mese per il contratto.');
+      return;
+    }
+    const keys = ['social_contrib', 'irpef', ...LOCAL_KEYS] as const;
+    if (LOCAL_KEYS.every((k) => prev[k] == null) && prev.local_taxes != null) {
+      Alert.alert(
+        'Addizionali non suddivise',
+        `Nel cedolino di ${MONTHS_SHORT[prev.month - 1]} ${prev.year} le addizionali sono un importo unico (${eur(prev.local_taxes)}): inseriscile a mano.`
+      );
+    }
+    setVals((v) => ({
+      ...v,
+      ...Object.fromEntries(keys.filter((k) => prev[k] != null).map((k) => [k, toInput(prev[k])])),
+    }));
+  }
+
   async function save() {
     if (!contract) {
       Alert.alert('Manca il contratto', 'Configura prima azienda e contratto dalle Impostazioni.');
@@ -168,6 +208,12 @@ export default function CedolinoEdit() {
       gross,
       net,
     };
+    const parts = LOCAL_KEYS.map((k) => p[k]);
+    if (parts.some((x) => x != null)) {
+      p.local_taxes = Math.round(parts.reduce<number>((a, x) => a + (x ?? 0), 0) * 100) / 100;
+    } else if (!legacyLocal) {
+      p.local_taxes = null;
+    }
     const its: PayslipItem[] = items
       .filter((i) => i.description.trim() && parseNum(i.amount) != null)
       .map((i) => ({
@@ -213,7 +259,14 @@ export default function CedolinoEdit() {
     );
   }
 
-  const deductions = (parseNum(vals.social_contrib) ?? 0) + (parseNum(vals.irpef) ?? 0) + (parseNum(vals.local_taxes) ?? 0);
+  const num = (k: NumKey) => parseNum(vals[k]) ?? 0;
+  const localSplit = LOCAL_KEYS.some((k) => parseNum(vals[k]) != null);
+  const localTotal = localSplit ? LOCAL_KEYS.reduce((a, k) => a + num(k), 0) : legacyLocal ? num('local_taxes') : 0;
+  const deductions = num('social_contrib') + num('irpef') + localTotal;
+  const itemsSum = (k: ItemDraft['kind']) =>
+    items.filter((i) => i.kind === k).reduce((a, i) => a + (parseNum(i.amount) ?? 0), 0);
+  const otherDeductions = itemsSum('trattenuta');
+  const otherEarnings = itemsSum('competenza');
   const g = parseNum(vals.gross);
 
   return (
@@ -272,19 +325,7 @@ export default function CedolinoEdit() {
           <NumField label="Lordo (tot. competenze)" value={vals.gross} onChangeText={set('gross')} suffix="€" />
           <NumField label="Netto in busta" value={vals.net} onChangeText={set('net')} suffix="€" />
         </FieldRow>
-        <FieldRow>
-          <NumField label="Contributi INPS" value={vals.social_contrib} onChangeText={set('social_contrib')} suffix="€" />
-          <NumField label="IRPEF" value={vals.irpef} onChangeText={set('irpef')} suffix="€" />
-        </FieldRow>
-        <FieldRow>
-          <NumField label="Addizionali reg./com." value={vals.local_taxes} onChangeText={set('local_taxes')} suffix="€" />
-          <NumField
-            label="Quota TFR del mese"
-            value={vals.tfr_quota}
-            onChangeText={set('tfr_quota')}
-            suffix="€"
-          />
-        </FieldRow>
+        <NumField label="Quota TFR del mese" value={vals.tfr_quota} onChangeText={set('tfr_quota')} suffix="€" />
         {g != null && g > 0 && (
           <Button
             small
@@ -294,7 +335,47 @@ export default function CedolinoEdit() {
             onPress={() => set('tfr_quota')(toInput(estimateTfrQuota(g)))}
           />
         )}
-        {deductions > 0 && <Row label="Totale trattenute principali" value={eur(deductions)} />}
+      </Card>
+
+      <Card
+        title="Trattenute"
+        right={<Button small variant="ghost" icon="copy-outline" title="Mese prec." onPress={copyFromPrevious} />}
+      >
+        <FieldRow>
+          <NumField label="Contributi INPS" value={vals.social_contrib} onChangeText={set('social_contrib')} suffix="€" />
+          <NumField label="IRPEF" value={vals.irpef} onChangeText={set('irpef')} suffix="€" />
+        </FieldRow>
+        <FieldRow>
+          <NumField label="Add. regionale" value={vals.regional_tax} onChangeText={set('regional_tax')} suffix="€" />
+          <NumField label="Add. comunale" value={vals.municipal_tax} onChangeText={set('municipal_tax')} suffix="€" />
+        </FieldRow>
+        <NumField
+          label="Acconto add. comunale"
+          value={vals.municipal_advance}
+          onChangeText={set('municipal_advance')}
+          suffix="€"
+          hint="Regionale e comunale sono il saldo dell’anno precedente, rateizzato; l’acconto riguarda l’anno in corso."
+        />
+        {legacyLocal && !localSplit && (
+          <NumField
+            label="Addizionali (importo unico, inserito prima)"
+            value={vals.local_taxes}
+            onChangeText={set('local_taxes')}
+            suffix="€"
+            hint="Se compili i campi separati sopra, questo importo viene sostituito dalla loro somma."
+          />
+        )}
+        {deductions > 0 && (
+          <>
+            <Row
+              label="Totale trattenute"
+              value={eur(deductions)}
+              bold
+              hint={`INPS ${eur(num('social_contrib'))} · IRPEF ${eur(num('irpef'))} · Addizionali ${eur(localTotal)}`}
+            />
+            {otherDeductions > 0 && <Row label="+ altre trattenute (voci)" value={eur(otherDeductions)} />}
+          </>
+        )}
       </Card>
 
       <Card
@@ -371,10 +452,19 @@ export default function CedolinoEdit() {
         }
       >
         {items.length === 0 && (
-          <Text style={{ color: colors.muted }}>
-            Facoltativo: aggiungi voci come straordinari, superminimo, buoni pasto, premi, trattenute sindacali…
+          <Text style={{ color: colors.muted, marginBottom: 8 }}>
+            Facoltativo, solo promemoria: lordo e netto restano i valori usati nei totali.
           </Text>
         )}
+        <ChipGroup>
+          {QUICK_ITEMS.filter((q) => !items.some((i) => i.description.trim() === q.description)).map((q) => (
+            <Chip
+              key={q.description}
+              label={`${q.kind === 'competenza' ? '+' : '−'} ${q.description}`}
+              onPress={() => setItems([...items, { description: q.description, kind: q.kind, quantity: '', amount: '' }])}
+            />
+          ))}
+        </ChipGroup>
         {items.map((it, idx) => {
           const upd = (patch: Partial<ItemDraft>) => setItems(items.map((x, j) => (j === idx ? { ...x, ...patch } : x)));
           return (
@@ -400,6 +490,12 @@ export default function CedolinoEdit() {
             </View>
           );
         })}
+        {(otherEarnings > 0 || otherDeductions > 0) && (
+          <View style={{ marginTop: 8 }}>
+            {otherEarnings > 0 && <Row label="Totale voci competenza" value={eur(otherEarnings)} color={colors.green} />}
+            {otherDeductions > 0 && <Row label="Totale voci trattenuta" value={eur(otherDeductions)} color={colors.red} />}
+          </View>
+        )}
       </Card>
 
       <Card title="Note">
