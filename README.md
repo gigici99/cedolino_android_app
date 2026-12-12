@@ -23,6 +23,7 @@ Backups are plain database files that you save wherever you like.
 - [What the app does](#what-the-app-does)
 - [Privacy and backups](#privacy-and-backups)
 - [Development](#development)
+- [Support the project](#support-the-project)
 - [License](#license)
 
 ---
@@ -233,6 +234,17 @@ The test builds a realistic database and backup with the `main` code, then check
 
 Native Expo modules are replaced by stubs on `node:sqlite` (`tests/db-compat/stubs`), so the app code runs unchanged.
 Run this before every merge into `main` that touches `src/db` or `src/lib/backup.ts`.
+
+---
+
+## Support the project
+
+Cedolino is free, with no ads and no data collection. If you find it useful, you can support its development with a
+voluntary donation:
+
+[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-00457C?logo=paypal&logoColor=white)](https://www.paypal.com/donate/?business=l.cirillo.1.9.9.9%40gmail.com&currency_code=EUR)
+
+You can also donate from the app: **Impostazioni → Sostieni il progetto**.
 
 ---
 

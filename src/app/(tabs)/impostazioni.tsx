@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Text, View } from 'react-native';
 import { Button, Card, ListItem, Screen, SectionTitle, Stepper } from '@/components/ui';
 import {
   getSetting,
@@ -12,6 +12,7 @@ import {
   type ContractWithCompany,
   type Holiday,
 } from '@/db/repo';
+import { DONATE_URL } from '@/constants/donate';
 import { exportBackup, pickAndRestoreBackup } from '@/lib/backup';
 import { toDisplay, todayYmd } from '@/lib/dates';
 import { eur } from '@/lib/format';
@@ -194,6 +195,17 @@ export default function Impostazioni() {
           <Button variant="secondary" icon="download-outline" title="Ripristina da backup" onPress={doRestore} disabled={!!busy} />
         </View>
         {(busy === 'exp' || busy === 'res') && <ActivityIndicator style={{ marginTop: 12 }} color={colors.primary} />}
+      </Card>
+
+      <SectionTitle>Sostieni il progetto</SectionTitle>
+      <Card>
+        <Text style={{ color: colors.text, lineHeight: 20 }}>
+          Cedolino è gratuito, senza pubblicità e senza raccolta di dati. Se ti è utile puoi offrire un caffè allo
+          sviluppatore con una donazione libera su PayPal.
+        </Text>
+        <View style={{ marginTop: 12 }}>
+          <Button icon="heart-outline" title="Dona con PayPal" onPress={() => Linking.openURL(DONATE_URL)} />
+        </View>
       </Card>
     </Screen>
   );
