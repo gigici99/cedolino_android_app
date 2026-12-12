@@ -1,0 +1,413 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useEffect, useState } from 'react';
+import { Alert, Pressable, Text, View } from 'react-native';
+import {
+  Button,
+  Card,
+  Chip,
+  ChipGroup,
+  Empty,
+  Field,
+  FieldRow,
+  NumField,
+  Row,
+  Screen,
+  Segmented,
+  Stepper,
+} from '@/components/ui';
+import {
+  deletePayslip,
+  findPayslip,
+  getPayslip,
+  listAttendance,
+  listContracts,
+  listHolidaysBetween,
+  listPayslipItems,
+  savePayslip,
+  type ContractWithCompany,
+  type Payslip,
+  type PayslipItem,
+  type PayslipKind,
+} from '@/db/repo';
+import { buildMonth, estimateTfrQuota, summarizeMonth } from '@/lib/calc';
+import { currentYearMonth, daysInMonth, ymd } from '@/lib/dates';
+import { eur, MONTHS_SHORT, parseNum, toInput } from '@/lib/format';
+import { colors } from '@/theme';
+
+type NumKey =
+  | 'gross' | 'net' | 'social_contrib' | 'irpef' | 'local_taxes' | 'tfr_quota' | 'worked_days' | 'worked_hours'
+  | 'overtime_hours' | 'vacation_accrued' | 'vacation_taken' | 'permit_accrued' | 'permit_taken'
+  | 'holidays_enjoyed' | 'holidays_not_enjoyed' | 'holidays_worked';
+
+const NUM_KEYS: NumKey[] = [
+  'gross', 'net', 'social_contrib', 'irpef', 'local_taxes', 'tfr_quota', 'worked_days', 'worked_hours',
+  'overtime_hours', 'vacation_accrued', 'vacation_taken', 'permit_accrued', 'permit_taken', 'holidays_enjoyed',
+  'holidays_not_enjoyed', 'holidays_worked',
+];
+
+type ItemDraft = { description: string; kind: 'competenza' | 'trattenuta'; quantity: string; amount: string };
+
+/** Contratto attivo nel mese indicato (se più contratti), altrimenti il più recente. */
+function contractForMonth(list: ContractWithCompany[], year: number, month: number) {
+  const first = ymd(year, month, 1);
+  const last = ymd(year, month, daysInMonth(year, month));
+  return list.find((c) => c.start_date <= last && (!c.end_date || c.end_date >= first)) ?? list[0];
+}
+
+export default function CedolinoEdit() {
+  const db = useSQLiteContext();
+  const params = useLocalSearchParams<{ id: string; year?: string }>();
+  const isNew = params.id === 'new';
+  const now = currentYearMonth();
+
+  const [loaded, setLoaded] = useState(false);
+  const [contracts, setContracts] = useState<ContractWithCompany[]>([]);
+  const [contractId, setContractId] = useState<number | null>(null);
+  const [year, setYear] = useState(params.year ? Number(params.year) : now.year);
+  const [month, setMonth] = useState(now.month);
+  const [kind, setKind] = useState<PayslipKind>('mensile');
+  const [vals, setVals] = useState<Record<NumKey, string>>(
+    Object.fromEntries(NUM_KEYS.map((k) => [k, ''])) as Record<NumKey, string>
+  );
+  const [notes, setNotes] = useState('');
+  const [items, setItems] = useState<ItemDraft[]>([]);
+  const [showDetails, setShowDetails] = useState(false);
+
+  const set = (k: NumKey) => (s: string) => setVals((v) => ({ ...v, [k]: s }));
+
+  useEffect(() => {
+    (async () => {
+      const list = await listContracts(db);
+      setContracts(list);
+      if (isNew) {
+        const c = contractForMonth(list, year, month);
+        // Le maturate non vengono precompilate: se restano vuote vale il contratto (vedi placeholder).
+        if (c) setContractId(c.id);
+      } else {
+        const p = await getPayslip(db, Number(params.id));
+        if (p) {
+          setContractId(p.contract_id);
+          setYear(p.year);
+          setMonth(p.month);
+          setKind(p.kind);
+          setNotes(p.notes ?? '');
+          setVals(Object.fromEntries(NUM_KEYS.map((k) => [k, toInput(p[k])])) as Record<NumKey, string>);
+          const its = await listPayslipItems(db, p.id);
+          setItems(
+            its.map((i) => ({
+              description: i.description,
+              kind: i.kind,
+              quantity: toInput(i.quantity),
+              amount: toInput(i.amount),
+            }))
+          );
+          setShowDetails(true);
+        }
+      }
+      setLoaded(true);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db, params.id]);
+
+  const contract = contracts.find((c) => c.id === contractId) ?? null;
+
+  async function fillFromAttendance() {
+    if (!contract) return;
+    const from = ymd(year, month, 1);
+    const to = ymd(year, month, daysInMonth(year, month));
+    const [hol, att] = await Promise.all([
+      listHolidaysBetween(db, from, to),
+      listAttendance(db, contract.id, from, to),
+    ]);
+    const s = summarizeMonth(contract, buildMonth(contract, year, month, hol, att));
+    setVals((v) => ({
+      ...v,
+      worked_days: toInput(s.workedDays),
+      worked_hours: toInput(s.workedHours),
+      overtime_hours: toInput(s.overtimeHours),
+      vacation_taken: toInput(s.vacationDays),
+      permit_taken: toInput(s.permitHours),
+      holidays_enjoyed: toInput(s.holidaysEnjoyed),
+      holidays_not_enjoyed: toInput(s.holidaysNotEnjoyed),
+      holidays_worked: toInput(s.holidaysWorked),
+    }));
+    setShowDetails(true);
+    const names = s.holidayNames.map((h) => `• ${h.name} (${h.status})`).join('\n');
+    Alert.alert(
+      'Compilato da presenze',
+      `Giorni lavorativi: ${s.workingDays}\nGiorni lavorati: ${toInput(s.workedDays)}` + (names ? `\n\nFestività del mese:\n${names}` : '')
+    );
+  }
+
+  async function save() {
+    if (!contract) {
+      Alert.alert('Manca il contratto', 'Configura prima azienda e contratto dalle Impostazioni.');
+      return;
+    }
+    const gross = parseNum(vals.gross);
+    const net = parseNum(vals.net);
+    if (gross == null || net == null) {
+      Alert.alert('Dati mancanti', 'Inserisci almeno lordo e netto.');
+      return;
+    }
+    const dup = await findPayslip(db, contract.id, year, month, kind);
+    if (dup && (isNew || dup.id !== Number(params.id))) {
+      Alert.alert('Già presente', `Esiste già un cedolino ${kind} per ${MONTHS_SHORT[month - 1]} ${year}.`);
+      return;
+    }
+    const p: Omit<Payslip, 'id'> & { id?: number } = {
+      id: isNew ? undefined : Number(params.id),
+      contract_id: contract.id,
+      year,
+      month,
+      kind,
+      notes: notes.trim() || null,
+      ...(Object.fromEntries(NUM_KEYS.map((k) => [k, parseNum(vals[k])])) as Record<NumKey, number | null>),
+      gross,
+      net,
+    };
+    const its: PayslipItem[] = items
+      .filter((i) => i.description.trim() && parseNum(i.amount) != null)
+      .map((i) => ({
+        description: i.description.trim(),
+        kind: i.kind,
+        quantity: parseNum(i.quantity),
+        amount: parseNum(i.amount) ?? 0,
+      }));
+    try {
+      await savePayslip(db, p, its);
+      router.back();
+    } catch (e) {
+      Alert.alert('Errore', e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function remove() {
+    Alert.alert('Eliminare il cedolino?', 'Questa operazione non si può annullare.', [
+      { text: 'Annulla', style: 'cancel' },
+      {
+        text: 'Elimina',
+        style: 'destructive',
+        onPress: async () => {
+          await deletePayslip(db, Number(params.id));
+          router.back();
+        },
+      },
+    ]);
+  }
+
+  if (!loaded) return <Screen>{null}</Screen>;
+
+  if (!contracts.length) {
+    return (
+      <Screen>
+        <Empty
+          icon="briefcase-outline"
+          title="Nessun contratto"
+          text="Prima di inserire un cedolino configura azienda e contratto."
+          action={<Button title="Configura ora" onPress={() => router.replace('/azienda/new')} />}
+        />
+      </Screen>
+    );
+  }
+
+  const deductions = (parseNum(vals.social_contrib) ?? 0) + (parseNum(vals.irpef) ?? 0) + (parseNum(vals.local_taxes) ?? 0);
+  const g = parseNum(vals.gross);
+
+  return (
+    <Screen>
+      <Stack.Screen options={{ title: isNew ? 'Nuovo cedolino' : 'Modifica cedolino' }} />
+
+      {contracts.length > 1 && (
+        <Card title="Contratto">
+          <ChipGroup>
+            {contracts.map((c) => (
+              <Chip
+                key={c.id}
+                label={`${c.company_name}${c.role ? ' · ' + c.role : ''}`}
+                active={c.id === contractId}
+                onPress={() => setContractId(c.id)}
+              />
+            ))}
+          </ChipGroup>
+        </Card>
+      )}
+
+      <Card title="Periodo">
+        <Stepper label={String(year)} onPrev={() => setYear(year - 1)} onNext={() => setYear(year + 1)} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12 }}>
+          {MONTHS_SHORT.map((m, i) => (
+            <Pressable
+              key={m}
+              onPress={() => setMonth(i + 1)}
+              style={{
+                width: '22%',
+                flexGrow: 1,
+                paddingVertical: 10,
+                borderRadius: 10,
+                alignItems: 'center',
+                backgroundColor: month === i + 1 ? colors.primary : colors.greySoft,
+              }}
+            >
+              <Text style={{ fontWeight: '700', color: month === i + 1 ? '#fff' : colors.text }}>{m}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Segmented<PayslipKind>
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: 'mensile', label: 'Mensile' },
+            { value: 'tredicesima', label: '13ª' },
+            { value: 'quattordicesima', label: '14ª' },
+            { value: 'altro', label: 'Altro' },
+          ]}
+        />
+      </Card>
+
+      <Card title="Importi">
+        <FieldRow>
+          <NumField label="Lordo (tot. competenze)" value={vals.gross} onChangeText={set('gross')} suffix="€" />
+          <NumField label="Netto in busta" value={vals.net} onChangeText={set('net')} suffix="€" />
+        </FieldRow>
+        <FieldRow>
+          <NumField label="Contributi INPS" value={vals.social_contrib} onChangeText={set('social_contrib')} suffix="€" />
+          <NumField label="IRPEF" value={vals.irpef} onChangeText={set('irpef')} suffix="€" />
+        </FieldRow>
+        <FieldRow>
+          <NumField label="Addizionali reg./com." value={vals.local_taxes} onChangeText={set('local_taxes')} suffix="€" />
+          <NumField
+            label="Quota TFR del mese"
+            value={vals.tfr_quota}
+            onChangeText={set('tfr_quota')}
+            suffix="€"
+          />
+        </FieldRow>
+        {g != null && g > 0 && (
+          <Button
+            small
+            variant="ghost"
+            icon="calculator-outline"
+            title={`Stima TFR (lordo / 13,5 = ${eur(estimateTfrQuota(g))})`}
+            onPress={() => set('tfr_quota')(toInput(estimateTfrQuota(g)))}
+          />
+        )}
+        {deductions > 0 && <Row label="Totale trattenute principali" value={eur(deductions)} />}
+      </Card>
+
+      <Card
+        title="Presenze, ferie e festività"
+        right={
+          <Pressable onPress={() => setShowDetails(!showDetails)} hitSlop={10}>
+            <Ionicons name={showDetails ? 'chevron-up' : 'chevron-down'} size={22} color={colors.primary} />
+          </Pressable>
+        }
+      >
+        <Button
+          variant="secondary"
+          icon="sparkles-outline"
+          title="Compila da presenze e calendario"
+          onPress={fillFromAttendance}
+        />
+        {showDetails && (
+          <View style={{ marginTop: 16 }}>
+            <FieldRow>
+              <NumField label="Giorni lavorati" value={vals.worked_days} onChangeText={set('worked_days')} />
+              <NumField label="Ore lavorate" value={vals.worked_hours} onChangeText={set('worked_hours')} />
+            </FieldRow>
+            <NumField label="Ore straordinario" value={vals.overtime_hours} onChangeText={set('overtime_hours')} />
+            <FieldRow>
+              <NumField
+                label="Ferie maturate (gg)"
+                value={vals.vacation_accrued}
+                onChangeText={set('vacation_accrued')}
+                placeholder={contract ? `da contratto: ${toInput(contract.vacation_days_year / 12)}` : undefined}
+              />
+              <NumField label="Ferie godute (gg)" value={vals.vacation_taken} onChangeText={set('vacation_taken')} />
+            </FieldRow>
+            <FieldRow>
+              <NumField
+                label="Permessi maturati (h)"
+                value={vals.permit_accrued}
+                onChangeText={set('permit_accrued')}
+                placeholder={contract ? `da contratto: ${toInput(contract.permit_hours_year / 12)}` : undefined}
+              />
+              <NumField label="Permessi goduti (h)" value={vals.permit_taken} onChangeText={set('permit_taken')} />
+            </FieldRow>
+            <FieldRow>
+              <NumField label="Festività godute" value={vals.holidays_enjoyed} onChangeText={set('holidays_enjoyed')} />
+              <NumField
+                label="Festività non godute"
+                value={vals.holidays_not_enjoyed}
+                onChangeText={set('holidays_not_enjoyed')}
+              />
+            </FieldRow>
+            <NumField
+              label="Festività lavorate"
+              value={vals.holidays_worked}
+              onChangeText={set('holidays_worked')}
+              hint="Non godute = festività cadute di domenica/riposo, di norma pagate in più (verifica il tuo CCNL)."
+            />
+            <Text style={{ color: colors.muted, fontSize: 12 }}>
+              Ferie e permessi: lascia vuoto “maturati” per usare il valore del contratto. I valori inseriti qui hanno la
+              precedenza sul calendario presenze per il saldo.
+            </Text>
+          </View>
+        )}
+      </Card>
+
+      <Card
+        title="Altre voci del cedolino"
+        right={
+          <Button
+            small
+            variant="ghost"
+            icon="add"
+            title="Voce"
+            onPress={() => setItems([...items, { description: '', kind: 'competenza', quantity: '', amount: '' }])}
+          />
+        }
+      >
+        {items.length === 0 && (
+          <Text style={{ color: colors.muted }}>
+            Facoltativo: aggiungi voci come straordinari, superminimo, buoni pasto, premi, trattenute sindacali…
+          </Text>
+        )}
+        {items.map((it, idx) => {
+          const upd = (patch: Partial<ItemDraft>) => setItems(items.map((x, j) => (j === idx ? { ...x, ...patch } : x)));
+          return (
+            <View key={idx} style={{ borderTopWidth: idx ? 1 : 0, borderTopColor: colors.border, paddingTop: idx ? 12 : 0 }}>
+              <FieldRow>
+                <Field label="Descrizione" value={it.description} onChangeText={(s) => upd({ description: s })} />
+                <Pressable onPress={() => setItems(items.filter((_, j) => j !== idx))} style={{ paddingTop: 30 }} hitSlop={8}>
+                  <Ionicons name="trash-outline" size={20} color={colors.red} />
+                </Pressable>
+              </FieldRow>
+              <Segmented
+                value={it.kind}
+                onChange={(k) => upd({ kind: k })}
+                options={[
+                  { value: 'competenza', label: 'Competenza (+)' },
+                  { value: 'trattenuta', label: 'Trattenuta (−)' },
+                ]}
+              />
+              <FieldRow>
+                <NumField label="Quantità / ore" value={it.quantity} onChangeText={(s) => upd({ quantity: s })} />
+                <NumField label="Importo" value={it.amount} onChangeText={(s) => upd({ amount: s })} suffix="€" />
+              </FieldRow>
+            </View>
+          );
+        })}
+      </Card>
+
+      <Card title="Note">
+        <Field label="Note" value={notes} onChangeText={setNotes} multiline placeholder="Es. conguaglio IRPEF, premio…" />
+      </Card>
+
+      <Button title="Salva cedolino" icon="checkmark" onPress={save} />
+      {!isNew && <Button title="Elimina" variant="danger" icon="trash-outline" onPress={remove} />}
+    </Screen>
+  );
+}

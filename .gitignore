@@ -1,0 +1,62 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native (generate da `expo prebuild`, mai modificate a mano)
+/android
+/ios
+.kotlin/
+*.orig.*
+
+# Chiavi e certificati di firma
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# APK / build generati
+/build-output
+*.apk
+*.aab
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# local env files
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# Database e backup locali dell'app
+*.db
+*.db-wal
+*.db-shm
+
+# Strumenti AI / assistenti (configurazioni locali, non fanno parte del progetto)
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
