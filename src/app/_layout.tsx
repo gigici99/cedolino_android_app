@@ -45,6 +45,7 @@ export default function RootLayout() {
         <Stack.Screen name="cedolino/[id]" options={{ title: 'Cedolino', presentation: 'modal' }} />
         <Stack.Screen name="azienda/[id]" options={{ title: 'Azienda' }} />
         <Stack.Screen name="contratto/[id]" options={{ title: 'Contratto' }} />
+        <Stack.Screen name="situazione/[contractId]" options={{ title: 'Situazione iniziale' }} />
         <Stack.Screen name="ccnl/index" options={{ title: 'Modelli CCNL' }} />
         <Stack.Screen name="ccnl/[id]" options={{ title: 'CCNL' }} />
         <Stack.Screen name="tfr/index" options={{ title: 'TFR e fondo pensione' }} />

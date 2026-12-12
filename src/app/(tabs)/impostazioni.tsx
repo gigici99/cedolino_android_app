@@ -130,6 +130,19 @@ export default function Impostazioni() {
           );
         })}
       </Card>
+      {(() => {
+        const active = [...contracts].filter((c) => !c.end_date || c.end_date >= todayYmd()).sort((x, y) => y.start_date.localeCompare(x.start_date))[0];
+        return active ? (
+          <Card>
+            <ListItem
+              icon="time-outline"
+              title="Situazione iniziale"
+              subtitle={`TFR, ferie e permessi già maturati in ${active.company_name} prima di usare l’app`}
+              onPress={() => router.push(`/situazione/${active.id}`)}
+            />
+          </Card>
+        ) : null;
+      })()}
       <Card>
         <ListItem
           icon="library-outline"

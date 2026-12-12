@@ -19,6 +19,9 @@ I dati restano **solo sul telefono**: SQLite locale, nessun account, nessun serv
 - **Saldo ferie/permessi**: per ogni mese valgono i valori del cedolino; nei mesi senza cedolino calendario presenze + maturazione da contratto.
   **Storico per anno** (residuo, maturate, godute, saldo di fine anno): il residuo passa da un anno all'altro in automatico
   nella stessa azienda (anche tra contratti diversi) e si può correggere per singolo anno.
+- **Situazione iniziale**: per chi lavora già da anni nella stessa azienda, TFR accumulato e residui ferie/permessi a una
+  data (dall'ultimo cedolino). L'app li converte in saldo iniziale TFR e riporto dell'anno, poi continua il conto da sola;
+  gli anni precedenti senza dati non compaiono nello storico. Da Impostazioni o dalla scheda contratto.
 - **Cedolini**: lordo, netto, INPS, IRPEF, addizionali, quota TFR (con stima lordo/13,5), giorni e ore lavorate, straordinari, ferie e permessi maturati/goduti, festività godute/non godute/lavorate, voci libere (competenze/trattenute), 13ª e 14ª.
   Il pulsante "Compila da presenze e calendario" riempie i campi presenze/festività in automatico.
 - **Presenze**: calendario mensile; i giorni lavorativi senza segnalazioni contano come lavorati. Ferie (intere o a ore), permessi a ore, malattia, smart working, straordinari, lavoro festivo, altre assenze. Saldo annuo ferie/permessi con residui dell'anno precedente e maturazione 1/12 al mese.

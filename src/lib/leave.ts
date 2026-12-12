@@ -1,5 +1,5 @@
 import type { Attendance, Contract, LeaveBalance, LeavePayslip } from '@/db/repo';
-import { dailyHours, leaveStatus, type LeaveBucket } from '@/lib/calc';
+import { dailyHours, leaveStatus, monthsActive, type LeaveBucket } from '@/lib/calc';
 import { currentYearMonth } from '@/lib/dates';
 
 /**
@@ -108,4 +108,57 @@ export function leaveHistory(
     prevP = permits.yearEnd;
   }
   return out;
+}
+
+/**
+ * Riporto (residuo al 1° gennaio) da salvare per l'anno di `date` perché il residuo a quella data sia quello indicato
+ * dall'utente (es. dall'ultimo cedolino): riporto = residuo − maturato fino al mese di `date` + goduto fino a `date`.
+ * Serve a chi inizia a usare l'app a metà anno con anni di servizio alle spalle.
+ */
+export function carryForBalanceAt(
+  contracts: Contract[],
+  attendance: Attendance[],
+  payslips: LeavePayslip[],
+  date: string,
+  residual: { vacation: number | null; permits: number | null }
+): { vacation: number | null; permits: number | null } {
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  let vAcc = 0, pAcc = 0, vTaken = 0, pTaken = 0;
+  const sum = (list: LeavePayslip[], k: 'vacation_accrued' | 'vacation_taken' | 'permit_accrued' | 'permit_taken') => {
+    const v = list.map((p) => p[k]).filter((x): x is number => x != null);
+    return v.length ? v.reduce((a, b) => a + b, 0) : null;
+  };
+  for (const c of contracts) {
+    const dh = dailyHours(c);
+    for (let m = 1; m <= month; m++) {
+      const ps = payslips.filter((p) => p.contract_id === c.id && p.year === year && p.month === m);
+      const active = monthsActive(c, year, m) - monthsActive(c, year, m - 1) > 0;
+      vAcc += sum(ps, 'vacation_accrued') ?? (active ? c.vacation_days_year / 12 : 0);
+      pAcc += sum(ps, 'permit_accrued') ?? (active ? c.permit_hours_year / 12 : 0);
+      const att = attendance.filter(
+        (a) => a.contract_id === c.id && a.date <= date && a.date.startsWith(`${year}-${String(m).padStart(2, '0')}`)
+      );
+      vTaken += sum(ps, 'vacation_taken') ?? att.filter((a) => a.type === 'ferie').reduce((s, a) => s + (a.hours ? a.hours / dh : 1), 0);
+      pTaken += sum(ps, 'permit_taken') ?? att.filter((a) => a.type === 'permesso').reduce((s, a) => s + (a.hours ?? dh), 0);
+    }
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    vacation: residual.vacation == null ? null : r2(residual.vacation - vAcc + vTaken),
+    permits: residual.permits == null ? null : r2(residual.permits - pAcc + pTaken),
+  };
+}
+
+/** Anni precedenti alla prima correzione e senza dati (cedolini/presenze): non tracciati nell'app, si nascondono. */
+export function dropUntrackedYears(
+  history: LeaveYear[],
+  overrides: LeaveBalance[],
+  attendance: Attendance[],
+  payslips: LeavePayslip[]
+): LeaveYear[] {
+  if (!overrides.length) return history;
+  const first = Math.min(...overrides.map((o) => o.year));
+  const hasData = (y: number) => payslips.some((p) => p.year === y) || attendance.some((a) => a.date.startsWith(`${y}-`));
+  return history.filter((h) => h.year >= first || hasData(h.year));
 }

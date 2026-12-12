@@ -685,6 +685,14 @@ export default function ContrattoEdit() {
         <Field label="Note" value={notes} onChangeText={setNotes} multiline />
       </Card>
 
+      {!isNew && (
+        <Button
+          title="Situazione iniziale (TFR, ferie, permessi)"
+          variant="secondary"
+          icon="time-outline"
+          onPress={() => router.push(`/situazione/${params.id}`)}
+        />
+      )}
       <Button title="Salva contratto" icon="checkmark" onPress={save} />
       {!isNew && <Button title="Elimina contratto" variant="danger" icon="trash-outline" onPress={remove} />}
       <CcnlPicker

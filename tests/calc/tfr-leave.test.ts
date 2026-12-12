@@ -1,6 +1,6 @@
 // Test dei calcoli puri: ferie/permessi a catena per anno, TFR per anno/mese/azienda, fondo pensione deducibile.
 // Eseguire con: npm run test:calc
-import { leaveHistory } from '../../src/lib/leave';
+import { carryForBalanceAt, dropUntrackedYears, leaveHistory } from '../../src/lib/leave';
 import { buildTfrEntries, pensionYear, tfrAtMonth, tfrByYear, tfrCompanyBalance, tfrAccrued, sumTfr } from '../../src/lib/tfr';
 const ok = (c: boolean, m: string) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
 const base: any = { role: null, ccnl: null, level: null, contract_type: 'indeterminato', ral: 30000, monthly_payments: 13, weekly_hours: 40,
@@ -63,3 +63,22 @@ ok(Math.abs(py.estimated.employee - estEmp) < 1e-9 && Math.abs(py.estimated.empl
 ok(Math.abs(py.paidSoFar - (185 + estEmp + estEr)) < 1e-9, `versato deducibile ${py.paidSoFar.toFixed(2)} (TFR escluso)`);
 ok(py.tfrToFund === 740, 'TFR al fondo 740 non deducibile');
 ok(pensionYear(2025, rows, [c1, fc], e).limit === 5164.57 && pensionYear(2025, rows, [c1, fc], e).noFund, '2025: limite 5164,57, nessun fondo');
+
+// --- Situazione iniziale: assunto nel 2015, inizia a usare l'app con il cedolino di novembre 2026
+const old = { ...base, id: 9, company_id: 9, start_date: '2015-03-01', end_date: null, vacation_days_year: 24, permit_hours_year: 96 };
+// ferie del 3/11 segnate in presenze (prima della data) e del 15/12 (dopo: non conta)
+const attOld: any[] = [
+  { id: 1, contract_id: 9, date: '2026-11-03', type: 'ferie', hours: null, note: null },
+  { id: 2, contract_id: 9, date: '2026-12-15', type: 'ferie', hours: null, note: null },
+];
+const carry = carryForBalanceAt([old], attOld, [], '2026-11-30', { vacation: 30, permits: 50 });
+// maturato gen-nov: 24/12*11 = 22 gg, 96/12*11 = 88 h; goduto 1 gg → riporto 30 - 22 + 1 = 9; 50 - 88 = -38
+ok(carry.vacation === 9 && carry.permits === -38, `riporto da residuo alla data: ${carry.vacation} gg, ${carry.permits} h`);
+const ov = [{ contract_id: 9, year: 2026, vacation_carry: carry.vacation!, permit_carry: carry.permits! }];
+const hOld = leaveHistory([old], attOld, [], ov, 2026);
+const yOld = hOld.find((h) => h.year === 2026)!;
+// a fine anno: riporto + 24 - 2 godute = 9 + 24 - 2 = 31 → a novembre era 30 (+2 maturate a dic, -1 del 15/12)
+ok(yOld.vacation.yearEnd === 31 && yOld.permits.yearEnd === 58, `saldo fine 2026 coerente: ${yOld.vacation.yearEnd} gg, ${yOld.permits.yearEnd} h`);
+const shown = dropUntrackedYears(hOld, ov, attOld, []);
+ok(shown.length === 1 && shown[0].year === 2026, `anni 2015-2025 non tracciati nascosti (${hOld.length} → ${shown.length})`);
+ok(dropUntrackedYears(h, [], [], ps).length === h.length, 'senza correzioni lo storico resta intero');
